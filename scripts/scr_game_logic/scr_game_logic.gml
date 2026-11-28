@@ -1,4 +1,4 @@
-/// @desc Gameplay logic and state machines for Alien Game
+/// @desc Gameplay logic and state machines for Alien Attack
 
 /// @desc Calculates player maximum energy scaled by team size and character class
 function game_calculate_player_max_energy(p_class, num_players, energy_bonus = 0) {
@@ -202,7 +202,9 @@ function game_init_state(num_players = 4, chosen_class_indices = undefined, chos
     state.help_page = 0;
     state.dying_aliens = [];
     state.combat_arcs = [];
-    state.lane_pos = {};
+    state.ability_fx = [];   // alien ability indicators on screen
+    state.abil_pos = {};     // last drawn centre of each alien card on the board lanes
+state.lane_pos = {};
     state.pylon_rotation = 0;
     state.ui_click_action = undefined;
 
@@ -1501,9 +1503,10 @@ function game_spawn_alien(state, catalog_id, zone_name) {
     // Broodlord effect: draws two Tier 1 aliens
     if (catalog_id == "broodlord") {
         var t1_pool = game_get_alien_tier_pool(1);
-        game_spawn_alien(state, t1_pool[irandom(array_length(t1_pool) - 1)], zone_name);
-        game_spawn_alien(state, t1_pool[irandom(array_length(t1_pool) - 1)], zone_name);
+        var bl1 = game_spawn_alien(state, t1_pool[irandom(array_length(t1_pool) - 1)], zone_name);
+        var bl2 = game_spawn_alien(state, t1_pool[irandom(array_length(t1_pool) - 1)], zone_name);
         game_log(state, "Broodlord summoned two Tier 1 Aliens!");
+        game_ability_fx(state, inst, "summon", "CALLS THE BROOD", make_color_rgb(220, 90, 255), [bl1.uid, bl2.uid], [], "summon", 25);
     }
     
     return inst;
@@ -1554,6 +1557,7 @@ function game_apply_weapon_damage(state, w, target_idx) {
     var target = state.active_zone[target_idx];
     var dmg = w.damage + w.bonus_damage;
     if (target.vulnerable) dmg += 1;                               // Flamethrower vulnerability
+    game_ability_fx_defense(state, target, dmg);
     if (target.catalog_id == "armorback") dmg = max(1, dmg - 1);    // Armorback plating
     if (target.catalog_id == "apex_predator") dmg = min(10, dmg);   // Apex cap
 
@@ -1653,6 +1657,9 @@ function game_alien_kill(state, idx, killer_weapon, cause) {
     if (al.catalog_id == "saboteur" && !is_undefined(killer_weapon) && killer_weapon.alive) {
         killer_weapon.hp -= 2;
         game_log(state, "Saboteur death explosion dealt 2 dmg to " + killer_weapon.name + "!");
+        for (var sb = 0; sb < 4; sb++) {
+            if (state.towers[sb].weapon == killer_weapon) game_ability_fx(state, al, "sabotage", "SABOTAGE!", make_color_rgb(255, 150, 40), [], [sb], "tower_hit", 0, 2);
+        }
         if (killer_weapon.hp <= 0) {
             killer_weapon.alive = false;
             game_log(state, killer_weapon.name + " was destroyed by Saboteur!");
@@ -1836,6 +1843,12 @@ function game_start_weapons_attack_phase(state) {
     if (has_emp && emp_tower_idx >= 0) {
         state.towers[emp_tower_idx].weapon.disabled = true;
         game_log(state, "EMP Weaver disabled " + state.towers[emp_tower_idx].weapon.name + " on " + state.towers[emp_tower_idx].name + "!");
+        for (var ew = 0; ew < array_length(state.active_zone); ew++) {
+            if (state.active_zone[ew].alive && state.active_zone[ew].catalog_id == "emp_weaver") {
+                game_ability_fx(state, state.active_zone[ew], "emp", "EMP PULSE", make_color_rgb(80, 220, 255), [], [emp_tower_idx], "emp", 30);
+                break;
+            }
+        }
     }
     
     // Overcharge Pylon buff (+3 damage up to pylon count)
@@ -1902,6 +1915,7 @@ function game_start_weapons_attack_phase(state) {
         return;
     }
     
+    game_ability_fx_kind(state, "scout", "taunt", "SHOOT ME FIRST", make_color_rgb(255, 190, 60), 20);
     game_log(state, "Tactical Combat Active: Click a mounted weapon below, then target an alien above to attack!");
 }
 
@@ -1926,12 +1940,15 @@ function game_combat_fire_tower_at_alien(state, target_idx) {
     // Scout Priority: if any scout is alive in active zone, players MUST target scout first!
     if (game_has_active_scout(state) && state.active_zone[target_idx].catalog_id != "scout") {
         game_log(state, "A Scout alien is alive - it must be destroyed before any other target!");
+        game_ability_fx_kind(state, "scout", "taunt", "SHOOT ME FIRST", make_color_rgb(255, 190, 60));
         return false;
     }
-    
+
     var w = state.towers[t].weapon;
+    if (w.catalog_id == "tesla") return game_combat_discharge_tesla(state); // a Tesla always hits everything
+    if (!game_volley_pay(state, t)) return false;
     var dmg = w.damage + w.bonus_damage;
-    
+
     // Launch player projectile
     array_push(state.combat_player_projectiles, {
         tower_idx: t,
@@ -1948,9 +1965,11 @@ function game_combat_fire_tower_at_alien(state, target_idx) {
     game_sfx(state, "fire_" + w.catalog_id);
     
     // Check if this weapon has depleted its shots this wave
-    if (state.tower_weapon_shots[t] <= 0) {
+    if (state.tower_weapon_shots[t] <= 0 && !is_undefined(state[$ "volley"])) {
+        game_volley_salvo_done(state, t);
+    } else if (state.tower_weapon_shots[t] <= 0) {
         state.tower_weapon_used[t] = true;
-        
+
         // Auto-select next unused weapon tower
         var next_t = -1;
         for (var i = 0; i < 4; i++) {
@@ -1976,6 +1995,7 @@ function game_combat_discharge_tesla(state) {
     if (is_undefined(tw.weapon) || tw.weapon.catalog_id != "tesla") return false;
     
     var w = tw.weapon;
+    if (!game_volley_pay(state, t)) return false;
     game_log(state, "Tesla discharges electric shockwave hitting ALL aliens!");
     game_sfx(state, "zap");
     game_fx(state, { k: "shake", v: 9 });
@@ -1984,6 +2004,7 @@ function game_combat_discharge_tesla(state) {
         var tgt = state.active_zone[a];
         var t_dmg = w.damage + w.bonus_damage;
         if (tgt.vulnerable) t_dmg += 1;
+        game_ability_fx_defense(state, tgt, t_dmg);
         if (tgt.catalog_id == "armorback") t_dmg = max(1, t_dmg - 1);
         if (tgt.catalog_id == "apex_predator") t_dmg = min(10, t_dmg);
         tgt.hp -= t_dmg;
@@ -2001,10 +2022,13 @@ function game_combat_discharge_tesla(state) {
     
     if (!is_undefined(state[$ "volley"])) {
         // Day-time volley: the shock stays on every alien until it attacks tonight
-        state.tower_weapon_shots = [0, 0, 0, 0];
-        state.tower_weapon_used = [true, true, true, true];
-        state.combat_selected_tower = -1;
-        state.volley_end_timer = 70;
+        game_volley_salvo_done(state, t);
+        if (array_length(state.active_zone) == 0) {
+            game_log(state, "Every alien at the walls is down!");
+            state.tower_weapon_used[t] = true;
+            state.combat_selected_tower = -1;
+            state.volley_end_timer = 70;
+        } else if (state.tower_weapon_used[t]) state.volley_end_timer = 90;
         return true;
     }
     state.tower_weapon_shots[t] = 0;
@@ -2050,7 +2074,8 @@ function game_start_alien_attack_phase(state) {
     state.combat_projectiles = [];
     state.alien_attack_idx = 0;
     state.alien_attack_delay = 15;
-    
+    state.alien_intro_done = false;
+
     game_log(state, "--- ALIEN RETALIATION PHASE ---");
     game_popup(state, "INCOMING FIRE", "The swarm is attacking the walls - weapons on a tower absorb hits first.", make_color_rgb(255, 84, 84), 80);
     
@@ -2103,6 +2128,7 @@ function game_spawn_next_alien_projectile(state) {
         if (alien.frozen) {
             alien.frozen = false;
             game_log(state, alien.name + " was FROZEN and thawed out (0 damage dealt)!");
+            game_ability_fx(state, alien, "thaw", "FROZEN - CAN'T ATTACK", make_color_rgb(150, 232, 255), [], [], "gather_crystal");
             state.alien_attack_idx++;
             continue;
         }
@@ -2119,6 +2145,7 @@ function game_spawn_next_alien_projectile(state) {
         if (alien.tesla_weakened) {
             atk_dmg = max(0, atk_dmg - 1);
             alien.tesla_weakened = false;
+            game_ability_fx(state, alien, "weak", "SHOCKED  -1 ATK", make_color_rgb(180, 255, 255));
         }
         
         if (atk_dmg <= 0) {
@@ -2130,6 +2157,7 @@ function game_spawn_next_alien_projectile(state) {
         if (alien.catalog_id == "leech") {
             alien.hp += 2;
             game_log(state, "Leech drained life force! Healed to " + string(alien.hp) + " HP.");
+            game_ability_fx(state, alien, "heal", "DRAIN  +2 HP", make_color_rgb(110, 240, 130), [], [], "drain", 0, 2);
         }
         
         // The Syphon: random player loses 1 energy on next turn
@@ -2137,6 +2165,7 @@ function game_spawn_next_alien_projectile(state) {
             var rand_p = irandom(state.num_players - 1);
             state.players[rand_p].energy_penalty += 1;
             game_log(state, "The Syphon drained energy! " + state.players[rand_p].name + " has -1 Energy next turn.");
+            game_ability_fx(state, alien, "syphon", state.players[rand_p].name + "  -1 ENERGY", make_color_rgb(255, 214, 60), [], [], "drain");
         }
         
         // Alive towers candidates
@@ -2158,6 +2187,7 @@ function game_spawn_next_alien_projectile(state) {
         // Drooper hits all alive towers simultaneously!
         if (alien.catalog_id == "drooper") {
             game_log(state, "Drooper carpet bombs all Defense Sectors!");
+            game_ability_fx(state, alien, "barrage", "CARPET BOMB", make_color_rgb(255, 150, 60), [], alive_towers);
             game_sfx(state, "alien");
             for (var d = 0; d < array_length(alive_towers); d++) {
                 array_push(state.combat_projectiles, {
@@ -2242,6 +2272,7 @@ function game_apply_projectile_impact(state, p) {
     // Goliath Colossal ability: skips weapon, strikes tower directly
     if (p.skips_weapon && has_active_wep) {
         target_tower.hp = max(0, target_tower.hp - atk_dmg);
+        game_ability_fx(state, alien, "smash", "COLOSSAL: WEAPON BYPASSED", make_color_rgb(255, 80, 70), [], [p.target_tower_idx]);
         game_log(state, alien.name + " bypassed the mounted " + twep.name + " (Colossal ability) and struck " + target_tower.name + " directly for " + string(atk_dmg) + " dmg! (HP: " + string(target_tower.hp) + "/" + string(target_tower.max_hp) + ")");
         game_sfx(state, "tower_hit");
         if (target_tower.hp <= 0) {
@@ -2262,6 +2293,7 @@ function game_apply_projectile_impact(state, p) {
         var wep_dmg = atk_dmg;
         if (p.is_acid_spitter) {
             wep_dmg *= 2; // Acid Spitter deals 2x damage against weapons!
+            game_ability_fx(state, alien, "acid", "ACID  x2", make_color_rgb(150, 255, 60), [], [p.target_tower_idx], "drain");
             game_log(state, "! Acid Spitter projectile dealt double damage (" + string(wep_dmg) + " Dmg) to " + twep.name + " !");
         }
         
@@ -2311,7 +2343,9 @@ function game_advance_wave_phase(state) {
             var broods = hat[$ "broods"] ?? 0;
             var n_hatch = (broods == 0) ? 1 : 2; // its first day at the walls makes 1, every day after makes 2
             hat.broods = broods + 1;
-            for (var h = 0; h < n_hatch; h++) game_spawn_alien(state, "hatchling", "active");
+            var hatched = [];
+            for (var h = 0; h < n_hatch; h++) array_push(hatched, game_spawn_alien(state, "hatchling", "active").uid);
+            game_ability_fx(state, hat, "hatch", (n_hatch == 1) ? "HATCHES 1" : "HATCHES 2", make_color_rgb(170, 230, 150), hatched, [], "hatch", 25);
             array_push(arrivals, (n_hatch == 1) ? "a Hatchling" : "2 Hatchlings");
             game_log(state, "Hatcher spawned " + ((n_hatch == 1) ? "a Hatchling" : "two Hatchlings") + " (2 HP, 1 Dmg)!");
         }
@@ -2329,6 +2363,7 @@ function game_advance_wave_phase(state) {
             array_push(arrivals, a1.name);
             array_push(arrivals, a2.name);
             game_log(state, "Alien Queen summoned elite reinforcements (+3 HP)!");
+            game_ability_fx(state, state.active_zone[i], "summon", "SUMMONS", make_color_rgb(220, 90, 255), [a1.uid, a2.uid], [], "summon", 25, 3);
         }
     }
     // 3. Incoming wave reaches the walls (keep arrival order)
@@ -2481,7 +2516,7 @@ function game_pylon_summary(state, pylons) {
 // =============================================================================
 // TOWER REBUILD / REINFORCE (Workshop)
 // =============================================================================
-function game_tower_rebuild_cost() { return { gold: 50, power_gem: 4, metal: 10 }; }
+function game_tower_rebuild_cost() { return { gold: 35, power_gem: 4, metal: 10 }; }
 function game_tower_reinforce_cost() { return { gold: 45, power_gem: 3, metal: 10 }; }
 
 function game_storage_has(state, cost) {
@@ -2692,6 +2727,14 @@ function game_fx_apply(state, fx) {
                 lx: is_undefined(lp) ? -1000 : lp[0], ly: is_undefined(lp) ? -1000 : lp[1], life: DEATH_HOLD_FRAMES + DEATH_OUT_FRAMES, max_life: DEATH_HOLD_FRAMES + DEATH_OUT_FRAMES });
             game_spawn_combat_impact_effect(state, fx.x, fx.y, "alien", "death");
             break;
+        case "abil":
+            // One of each kind per alien: a repeat restarts it
+            for (var ab = array_length(state.ability_fx) - 1; ab >= 0; ab--) {
+                if (state.ability_fx[ab].uid == fx.u && state.ability_fx[ab].kind == fx.a) array_delete(state.ability_fx, ab, 1);
+            }
+            var ab_life = (fx.a == "scream") ? 105 : ((fx.a == "armor") ? 45 : 80);
+            array_push(state.ability_fx, { kind: fx.a, uid: fx.u, label: fx.t, col: fx.c, targets: fx.ts, towers: fx.tw, sound: fx.s, wait: fx.d, amount: fx.n, x: fx.x, y: fx.y, life: ab_life, max_life: ab_life, seed: irandom(9999) });
+            break;
         case "arc":
             array_push(state.combat_arcs, { x1: fx.x1, y1: fx.y1, x2: fx.x2, y2: fx.y2, c: fx.c, s: fx.s, life: 34, max_life: 34, seed: irandom(9999) });
             break;
@@ -2744,15 +2787,18 @@ function game_combat_update(state) {
         array_delete(state.combat_player_projectiles, p, 1);
 
         if (!is_undefined(vol)) {
-            // Day-time volley: no retaliation - close the screen once every shot has landed
-            var v_done = true;
-            for (var i = 0; i < 4; i++) if (!state.tower_weapon_used[i]) v_done = false;
-            if (array_length(state.active_zone) == 0 || (v_done && array_length(state.combat_player_projectiles) == 0)) {
-                if (array_length(state.active_zone) == 0) game_log(state, "Every alien at the walls is down!");
-                state.tower_weapon_used = [true, true, true, true];
-                state.tower_weapon_shots = [0, 0, 0, 0];
+            // Day-time volley: no retaliation. It stays open until the operative leaves, runs out of Energy or clears the walls
+            var v_wep = state.towers[vol.tower].weapon;
+            var v_dead = is_undefined(v_wep) || !v_wep.alive || v_wep.hp <= 0; // e.g. blown up by a Saboteur
+            var v_clear = (array_length(state.active_zone) == 0);
+            if (v_dead || v_clear) {
+                state.tower_weapon_used[vol.tower] = true;
+                state.tower_weapon_shots[vol.tower] = 0;
                 state.combat_selected_tower = -1;
-                state.volley_end_timer = 55;
+            }
+            if (state.volley_end_timer <= 0 && state.tower_weapon_used[vol.tower] && (v_clear || array_length(state.combat_player_projectiles) == 0)) {
+                if (v_clear) game_log(state, "Every alien at the walls is down!");
+                state.volley_end_timer = v_clear ? 60 : 90;
             }
             if (state.is_online) state.net_dirty = true;
             continue;
@@ -2776,6 +2822,12 @@ function game_combat_update(state) {
         if (state.is_online) state.net_dirty = true;
     }
 
+    // Leaving was requested while shots were still in the air
+    if (!is_undefined(vol) && vol.closing && array_length(state.combat_player_projectiles) == 0) {
+        game_volley_end(state);
+        return;
+    }
+
     // 2. Alien retaliation
     if (state.combat_subphase == "alien_attacks") {
         for (var p = array_length(state.combat_projectiles) - 1; p >= 0; p--) {
@@ -2789,6 +2841,10 @@ function game_combat_update(state) {
         if (array_length(state.combat_projectiles) == 0) {
             if (state.turn_popup_timer > 0) {
                 // Hold fire until the phase banner has cleared the screen
+            } else if (!(state[$ "alien_intro_done"] ?? true)) {
+                // Screamers shriek first and everyone watches the swarm get boosted, then the attacks begin
+                state.alien_intro_done = true;
+                if (game_ability_fx_screams(state)) state.alien_attack_delay = 100;
             } else if (state.alien_attack_delay > 0) {
                 state.alien_attack_delay = max(0, state.alien_attack_delay - (state.combat_speed_2x ? 2 : 1));
             } else if (state.phase != "game_over") {
@@ -2926,6 +2982,7 @@ function game_execute_action(state, p_idx, action, args) {
         case "combat_fire":
             if (state.phase == "combat_weapons" && state.combat_subphase == "player_weapons") {
                 var ft = real(args[$ "tower"] ?? -1);
+                if (!game_volley_may_fire(state, p_idx)) break;
                 if (ft >= 0 && ft < 4 && !state.tower_weapon_used[ft]) state.combat_selected_tower = ft;
                 ok = game_combat_fire_tower_at_alien(state, real(args[$ "target"] ?? -1));
             }
@@ -2933,17 +2990,21 @@ function game_execute_action(state, p_idx, action, args) {
         case "combat_tesla":
             if (state.phase == "combat_weapons" && state.combat_subphase == "player_weapons") {
                 var tt = real(args[$ "tower"] ?? -1);
+                if (!game_volley_may_fire(state, p_idx)) break;
                 if (tt >= 0 && tt < 4) state.combat_selected_tower = tt;
                 ok = game_combat_discharge_tesla(state);
             }
             break;
         case "combat_skip":
-            if (state.phase == "combat_weapons" && state.combat_subphase == "player_weapons" && array_length(state.combat_player_projectiles) == 0) {
-                if (!is_undefined(state[$ "volley"])) {
-                    var vt = state.volley.tower;
-                    // Standing down before the first shot refunds the Energy
-                    game_volley_end(state, !state.tower_weapon_used[vt] && state.tower_weapon_shots[vt] == state.tower_weapon_max_shots[vt]);
-                } else game_start_alien_attack_phase(state);
+            if (!is_undefined(state[$ "volley"])) {
+                // Leave the gun: the operative firing it, or the host if they're holding everyone up
+                if (p_idx == state.volley.player || p_idx == 0) {
+                    if (array_length(state.combat_player_projectiles) == 0) game_volley_end(state);
+                    else state.volley.closing = true; // let the shots in the air land first
+                    ok = true;
+                } else game_log(state, state.players[state.volley.player].name + " is at the gun.");
+            } else if (state.phase == "combat_weapons" && state.combat_subphase == "player_weapons" && array_length(state.combat_player_projectiles) == 0) {
+                game_start_alien_attack_phase(state);
                 ok = true;
             }
             break;
@@ -3142,12 +3203,12 @@ function game_player_start_volley(state, player) {
         return false;
     }
 
-    player.energy -= cost;
-    tower.manual_powers_this_turn += 1;
     w.bonus_damage = game_overcharge_bonus(state, ti);
     var shots = game_weapon_shots(w);
 
-    state.volley = { tower: ti, player: player.id, cost: cost };
+    // Energy is paid per salvo, when its first shot is fired (see game_volley_pay)
+    state.volley = { tower: ti, player: player.id, paid: false, salvos: 0, closing: false };
+    state.volley_end_timer = 0;
     state.phase = "combat_weapons";
     state.combat_subphase = "player_weapons";
     state.modal = { type: "tactical_combat" };
@@ -3163,23 +3224,63 @@ function game_player_start_volley(state, player) {
     state.tower_weapon_used[ti] = false;
     state.combat_selected_tower = ti;
 
-    game_log(state, player.name + " powered " + w.name + " at " + tower.name + " (" + string(cost) + " Energy" + ((w.bonus_damage > 0) ? ", overcharged +3" : "") + ") - " + string(tower.manual_powers_this_turn) + "-day cooldown next round.");
+    game_log(state, player.name + " manned the " + w.name + " at " + tower.name + ((w.bonus_damage > 0) ? " (overcharged +3 damage)." : "."));
     game_sfx(state, "click");
-    game_trigger_player_action(state, player, "fire", "WEAPON POWERED!", make_color_rgb(255, 170, 0));
     return true;
 }
 
+/// @desc Pays for a salvo when its first shot is fired. Every salvo costs Energy and adds a day of cooldown.
+/// Always true outside a day-time volley.
+function game_volley_pay(state, t) {
+    var v = state[$ "volley"];
+    if (is_undefined(v)) return true;
+    if (v.tower != t || v.closing) return false;
+    if (v.paid) return true;
+    var pl = state.players[v.player];
+    var tower = state.towers[t];
+    var cost = game_fire_cost(state, pl);
+    if (pl.energy < cost) {
+        game_log(state, "Need " + string(cost) + " Energy to fire " + tower.weapon.name + " again!");
+        return false;
+    }
+    pl.energy -= cost;
+    tower.manual_powers_this_turn += 1;
+    v.paid = true;
+    v.salvos += 1;
+    var cd = tower.manual_powers_this_turn;
+    game_log(state, pl.name + " fired the " + tower.weapon.name + " at " + tower.name + " (" + string(cost) + " Energy) - cooldown after today: " + string(cd) + " day" + ((cd == 1) ? "" : "s") + ".");
+    game_trigger_player_action(state, pl, "fire", "WEAPON FIRED!", make_color_rgb(255, 170, 0));
+    return true;
+}
+
+/// @desc A salvo's last shot has left the barrel: reload if the operative can afford another one
+function game_volley_salvo_done(state, t) {
+    var v = state.volley;
+    var pl = state.players[v.player];
+    var w = state.towers[t].weapon;
+    v.paid = false;
+    var can = !is_undefined(w) && w.alive && w.hp > 0 && pl.energy >= game_fire_cost(state, pl);
+    state.tower_weapon_shots[t] = can ? state.tower_weapon_max_shots[t] : 0;
+    state.tower_weapon_used[t] = !can;
+    state.combat_selected_tower = can ? t : -1;
+    if (state.is_online) state.net_dirty = true;
+}
+
+/// @desc During a day-time volley only the operative at the gun may fire it
+function game_volley_may_fire(state, p_idx) {
+    var v = state[$ "volley"];
+    if (is_undefined(v) || v.player == p_idx) return true;
+    game_log(state, state.players[v.player].name + " is at the gun.");
+    return false;
+}
+
 /// @desc Closes the day-time attack screen and returns the squad to planning. Status effects stay on the aliens.
-function game_volley_end(state, refund = false) {
+function game_volley_end(state) {
     var v = state[$ "volley"];
     if (is_undefined(v)) return;
     var pl = state.players[clamp(v.player, 0, state.num_players - 1)];
-    if (refund) {
-        pl.energy += v.cost;
-        state.towers[v.tower].manual_powers_this_turn = max(0, state.towers[v.tower].manual_powers_this_turn - 1);
-        game_log(state, pl.name + " stood down the " + state.towers[v.tower].weapon.name + " (Energy refunded).");
-    }
     state.volley = undefined;
+    state.volley_end_timer = 0;
     state.phase = "player_actions";
     state.combat_subphase = "player_weapons";
     state.combat_selected_tower = -1;
@@ -3190,5 +3291,65 @@ function game_volley_end(state, refund = false) {
     if (!is_undefined(state.modal) && state.modal.type == "tactical_combat") state.modal = undefined;
     for (var i = array_length(state.active_zone) - 1; i >= 0; i--) if (!state.active_zone[i].alive) array_delete(state.active_zone, i, 1);
     if (state.is_online) state.net_dirty = true;
-    if (!refund) game_check_player_energy_depleted(state, pl);
+    if (v.salvos > 0) game_check_player_energy_depleted(state, pl);
 }
+
+// =============================================================================
+// ALIEN ABILITY INDICATORS
+// game_ability_fx() announces that an alien used its ability. It travels on the fx bus, so every player sees it.
+// =============================================================================
+/// @param {string} kind animation (see ui_draw_ability_fx)
+/// @param {string} label short text shown over the alien ("" for none)
+/// @param {array} uids aliens affected
+/// @param {array} towers tower indices affected
+function game_ability_fx(state, al, kind, label, col, uids = [], towers = [], sound = "", wait = 0, amount = 0) {
+    if (sim_active()) return;
+    var x0 = -1, y0 = -1;
+    for (var i = 0; i < array_length(state.active_zone); i++) {
+        if (state.active_zone[i].uid == al.uid) { var anc = game_combat_alien_anchor(state, i); x0 = anc[0]; y0 = anc[1]; break; }
+    }
+    game_fx(state, { k: "abil", a: kind, u: al.uid, t: label, c: col, ts: uids, tw: towers, s: sound, d: wait, n: amount, x: x0, y: y0 });
+}
+
+/// @desc Shows the same indicator on every living alien of one species at the walls
+function game_ability_fx_kind(state, catalog_id, kind, label, col, wait = 0) {
+    for (var i = 0; i < array_length(state.active_zone); i++) {
+        var al = state.active_zone[i];
+        if (al.alive && al.catalog_id == catalog_id) game_ability_fx(state, al, kind, label, col, [], [], "", wait);
+    }
+}
+
+/// @desc Damage-reducing abilities: Armorback plating and the Apex Predator's 10-damage cap. raw = damage before they apply
+function game_ability_fx_defense(state, al, raw) {
+    if (al.catalog_id == "armorback" && raw > 1) game_ability_fx(state, al, "armor", "ARMOR -1", make_color_rgb(190, 205, 225), [], [], "shield");
+    if (al.catalog_id == "apex_predator" && raw > 10) game_ability_fx(state, al, "armor", "CAPPED AT 10", make_color_rgb(255, 120, 200), [], [], "shield");
+}
+
+/// @desc How many living Screamers boost this alien's attack
+function game_alien_scream_bonus(state, al) {
+    if (al.catalog_id == "screamer" || al.damage <= 0) return 0;
+    var n = 0;
+    for (var i = 0; i < array_length(state.active_zone); i++) {
+        if (state.active_zone[i].alive && state.active_zone[i].catalog_id == "screamer") n++;
+    }
+    return n;
+}
+
+/// @desc Every Screamer shrieks and the aliens it boosts light up. Returns true if any Screamer is alive
+function game_ability_fx_screams(state) {
+    var any = false;
+    for (var i = 0; i < array_length(state.active_zone); i++) {
+        var al = state.active_zone[i];
+        if (!al.alive || al.catalog_id != "screamer") continue;
+        var boosted = [];
+        for (var j = 0; j < array_length(state.active_zone); j++) {
+            var ot = state.active_zone[j];
+            if (ot.alive && ot.catalog_id != "screamer" && ot.damage > 0) array_push(boosted, ot.uid);
+        }
+        game_ability_fx(state, al, "scream", "SCREEECH!", make_color_rgb(255, 90, 170), boosted, [], "scream", any ? 12 : 0, 1);
+        any = true;
+    }
+    if (any) game_log(state, "Screamer's shriek enrages the swarm: every other alien hits harder!");
+    return any;
+}
+

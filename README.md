@@ -1,4 +1,4 @@
-# Alien Game (v2.1)
+# Alien Attack (v2.1)
 
 A tactical co-op sci-fi defense game built in GameMaker. Hold the outpost for 20 days: gather resources, trade for gold, buy weapon blueprints, forge them onto your four towers, and survive the alien waves that hit the walls at the end of every day.
 
@@ -8,7 +8,7 @@ A tactical co-op sci-fi defense game built in GameMaker. Hold the outpost for 20
 
 1. Download **[`Alien_Game_v2.1_Windows.zip`](./Alien_Game_v2.1_Windows.zip)**.
 2. Extract it anywhere.
-3. Run **`Alien Game.exe`**.
+3. Run **`Alien Attack.exe`**.
 
 ---
 
@@ -18,7 +18,7 @@ A tactical co-op sci-fi defense game built in GameMaker. Hold the outpost for 20
 - **Defense:** when the squad is out of energy (or you press **Defend**), arm a tower weapon and click an alien to fire. Survivors strike back at your towers — mounted weapons absorb hits first.
 - Survive Day 20 and clear the final wave to win, or keep going in Endless Mode.
 - Each morning a banner warns you about anything that just reached the walls — it attacks at the end of that day.
-- **Workshop extras:** Forge Metal (1 Stone + 1 Scrap), reinforce a tower (+5 max HP for 45 Gold, 3 Power Gems, 10 Metal), and rebuild a fallen tower once (50 Gold, 4 Power Gems, 10 Metal).
+- **Workshop extras:** Forge Metal (1 Stone + 1 Scrap), reinforce a tower (+5 max HP for 45 Gold, 3 Power Gems, 10 Metal), and rebuild a fallen tower once (35 Gold, 4 Power Gems, 10 Metal).
 - **Gatling Gun:** 5 shots of 1 damage, 12 HP (6 Gold, 2 Metal, 3 Scrap). Great against swarms of small aliens and with Overcharge Pylons.
 - **Starter weapon:** every mission begins with the **Makeshift Cannon** blueprint (3 Stone, 2 Wood, 1 Scrap; 5 damage, 4 HP). It's never used up, so you can always forge one onto an empty tower.
 - **Starting gold:** solo 0, duo 5, trio 10, squad of four 15.

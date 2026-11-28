@@ -255,12 +255,33 @@ function autotest_scenario_ui_tour() {
         autotest_mouse(1060, 300);
     }));
     array_push(s, shot("12b_volley", 30));
-    array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); game_do(st, "combat_fire", { tower: 0, target: 1 }); game_do(st, "combat_fire", { tower: 0, target: 1 }); }));
+    // Real clicks on an alien card: two shots make a salvo, a third starts another one
+    array_push(s, autotest_step(2, function(st) { autotest_mouse(760, 280); }));
+    array_push(s, autotest_step(5, function(st) { global.at.click = true; }));
+    array_push(s, autotest_step(5, function(st) { global.at.click = true; }));
     array_push(s, shot("12c_volley_fired", 40));
-    array_push(s, autotest_step(1, undefined, function(st) { return st.phase == "player_actions"; }, 600));
-    array_push(s, autotest_step(2, function(st) { autotest_check(st.phase == "player_actions", "volley returns to the base");
-        var pl = st.players[st.current_player_idx]; pl.node = "forest"; pl.energy = 9; }));
-array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); game_do(st, "begin_defense", {}); }));
+    array_push(s, autotest_step(20, function(st) {
+        autotest_check(st.towers[0].manual_powers_this_turn == 1 && st.phase == "combat_weapons" && !st.tower_weapon_used[0], "clicking fires; the gun is ready to fire again");
+        global.at.click = true;
+    }));
+    array_push(s, autotest_step(60, function(st) {
+        autotest_check(st.towers[0].manual_powers_this_turn == 2, "clicking again fires a second salvo");
+        global.at.key = vk_space;
+    }));
+    array_push(s, autotest_step(10, function(st) {
+        autotest_check(st.phase == "player_actions" && is_undefined(st.modal), "Space closes the attack screen");
+        var pl = st.players[st.current_player_idx]; pl.energy = 9;
+        autotest_check(game_do(st, "volley_start", {}), "volley reopens");
+    }));
+    array_push(s, autotest_step(5, function(st) { autotest_mouse(1515, 109); }));
+    array_push(s, autotest_step(5, function(st) { global.at.click = true; }));
+    array_push(s, autotest_step(10, function(st) {
+        autotest_check(st.phase == "player_actions" && is_undefined(st.modal), "the Back to Base button closes the attack screen");
+        st.towers[0].manual_powers_this_turn = 1; st.towers[0].manual_cooldown = 0;
+        var pl = st.players[st.current_player_idx]; pl.node = "forest"; pl.energy = 9;
+        autotest_mouse(-1000, -1000);
+    }));
+    array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); game_do(st, "begin_defense", {}); }));
     array_push(s, autotest_step(170, function(st) { autotest_check(st.phase == "combat_weapons", "defense phase started"); autotest_mouse(1060, 300); }));
     array_push(s, shot("13_combat_start", 10));
     array_push(s, autotest_step(2, function(st) { autotest_mouse(760, 280); }));
@@ -302,7 +323,35 @@ array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); game
     array_push(s, shot("24_online_lobby"));
     array_push(s, autotest_step(2, function(st) { st.is_host = false; st.screen = "title"; global.at.gallery = true; }));
     array_push(s, shot("25_weapon_icons", 5));
-    array_push(s, autotest_step(2, function(st) { global.at.gallery = false; }));
+    array_push(s, autotest_step(2, function(st) {
+        global.at.gallery = false;
+        st.screen = "game"; st.modal = undefined; st.phase = "player_actions"; st.transition = 0; st.is_online = false;
+        st.active_zone = []; st.spawn_zone = []; st.ability_fx = []; st.dying_aliens = []; st.turn_popup_timer = 0;
+        var ids = ["drone", "screamer", "leech", "armorback", "the_syphon", "hatcher", "drooper"];
+        for (var i = 0; i < array_length(ids); i++) game_spawn_alien(st, ids[i], "active");
+        for (var t = 0; t < 4; t++) { st.towers[t].alive = true; st.towers[t].hp = 10; st.towers[t].max_hp = 10; }
+        game_begin_defense(st);
+    }));
+    array_push(s, autotest_step(160, function(st) { game_do(st, "combat_skip", {}); }));
+    array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.ability_fx) > 0; }, 400));
+    array_push(s, shot("26_scream_start", 22));
+    array_push(s, shot("27_scream_boost", 26));
+    array_push(s, autotest_step(1, undefined, function(st) { for (var q = 0; q < array_length(st.ability_fx); q++) if (st.ability_fx[q].kind == "heal") return true; return false; }, 600));
+    array_push(s, shot("28_leech", 18));
+    array_push(s, autotest_step(1, undefined, function(st) { for (var q = 0; q < array_length(st.ability_fx); q++) if (st.ability_fx[q].kind == "syphon") return true; return false; }, 600));
+    array_push(s, shot("29_syphon", 22));
+    array_push(s, autotest_step(1, undefined, function(st) { for (var q = 0; q < array_length(st.ability_fx); q++) if (st.ability_fx[q].kind == "barrage") return true; return false; }, 600));
+    array_push(s, shot("30_barrage", 18));
+    array_push(s, autotest_step(1, undefined, function(st) { return st.combat_subphase == "combat_concluded"; }, 900));
+    array_push(s, autotest_step(2, function(st) { game_do(st, "combat_conclude", {}); }));
+    array_push(s, shot("31_hatch_board", 60));
+    array_push(s, autotest_step(2, function(st) {
+        st.modal = undefined; st.phase = "player_actions"; st.active_zone = []; st.ability_fx = []; st.turn_popup_timer = 0; st.dying_aliens = [];
+        var e = game_spawn_alien(st, "emp_weaver", "active"), sct = game_spawn_alien(st, "scout", "active");
+        game_begin_defense(st); st.turn_popup_timer = 0;
+    }));
+    array_push(s, shot("32_emp_taunt", 50));
+    array_push(s, autotest_step(2, function(st) { st.modal = undefined; st.phase = "player_actions"; st.screen = "title"; }));
     array_push(s, autotest_step(10, function(st) { autotest_finish(); }));
     return s;
 }
@@ -378,8 +427,31 @@ function autotest_scenario_net(is_host) {
         array_push(s, autotest_step(60, function(st) { game_do(st, "chat", { text: "SYNC-3" }); }));
         array_push(s, autotest_step(45, function(st) { autotest_log("DIGEST 3 " + autotest_digest(st)); }));
         array_push(s, shot("day3", 5));
+        // Day-time volley fired by the client
+        array_push(s, autotest_step(5, function(st) {
+            for (var t = 0; t < 4; t++) { st.towers[t].alive = true; st.towers[t].hp = 10; }
+            if (is_undefined(st.towers[0].weapon)) st.towers[0].weapon = st.weapons[0];
+            st.towers[0].weapon.alive = true; st.towers[0].weapon.hp = 12; st.towers[0].manual_cooldown = 0;
+            st.active_zone = [];
+            game_spawn_alien(st, "screamer", "active"); game_spawn_alien(st, "goliath", "active");
+            st.players[1].node = "tower_1"; st.players[1].energy = 9; st.players[1].ended_turn = false;
+            st.players[0].energy = 9; st.players[0].ended_turn = false;
+            st.net_dirty = true;
+        }));
+        array_push(s, autotest_step(60, function(st) { game_do(st, "chat", { text: "VOLLEY-GO" }); }));
+        array_push(s, autotest_step(1, undefined, function(st) { return !is_undefined(st[$ "volley"]); }, 900));
+        array_push(s, autotest_step(20, function(st) {
+            autotest_check(!is_undefined(st[$ "volley"]) && st.volley.player == 1 && st.modal.type == "tactical_combat", "host sees the client's volley");
+            autotest_check(!game_do(st, "combat_fire", { tower: 0, target: 0 }), "host can't fire the client's gun");
+        }));
+        array_push(s, autotest_step(1, undefined, function(st) { return st.phase == "player_actions"; }, 1200));
+        array_push(s, autotest_step(5, function(st) {
+            autotest_check(is_undefined(st.modal) && st.towers[0].manual_powers_this_turn == 2, "client fired twice and the host's screen closed");
+        }));
+        array_push(s, autotest_step(1, undefined, function(st) { return !is_undefined(st[$ "volley"]); }, 900));
         array_push(s, autotest_step(1, undefined, function(st) { return st.players[1][$ "disconnected"] ?? false; }, 1800));
         array_push(s, autotest_step(1, function(st) {
+            autotest_check(is_undefined(st[$ "volley"]), "a client leaving mid-volley doesn't trap the squad");
             autotest_check(st.players[1][$ "disconnected"] ?? false, "host marked departed client as offline");
             autotest_check(st.players[1].ended_turn, "offline operative no longer blocks the squad");
         }));
@@ -465,6 +537,25 @@ function autotest_scenario_net(is_host) {
         array_push(s, autotest_step(1, function(st) { autotest_check(st.round_number == 3 && is_undefined(st.modal), "client concluded combat; day 3 began"); }));
         array_push(s, autotest_step(1, undefined, function(st) { return global.at.vars.log_has(st, "SYNC-3"); }, 1800));
         array_push(s, autotest_step(30, function(st) { autotest_log("DIGEST 3 " + autotest_digest(st)); }));
+        array_push(s, autotest_step(1, undefined, function(st) { return global.at.vars.log_has(st, "VOLLEY-GO"); }, 1800));
+        array_push(s, autotest_step(20, function(st) { game_do(st, "volley_start", {}); }));
+        array_push(s, autotest_step(1, undefined, function(st) { return !is_undefined(st[$ "volley"]); }, 300));
+        array_push(s, autotest_step(60, function(st) {
+            autotest_check(!is_undefined(st[$ "volley"]) && st.modal.type == "tactical_combat" && st.players[1].energy == 9, "client volley opened, nothing paid yet");
+            game_do(st, "combat_fire", { tower: 0, target: 1 }); game_do(st, "combat_fire", { tower: 0, target: 1 });
+        }));
+        array_push(s, autotest_step(90, function(st) {
+            autotest_check(st.players[1].energy < 9 && !st.tower_weapon_used[0] && st.active_zone[1].hp == 27, "client salvo landed and the gun reloaded");
+            game_do(st, "combat_fire", { tower: 0, target: 1 }); game_do(st, "combat_fire", { tower: 0, target: 1 });
+        }));
+        array_push(s, shot("volley", 20));
+        array_push(s, autotest_step(80, function(st) { game_do(st, "combat_skip", {}); }));
+        array_push(s, autotest_step(1, undefined, function(st) { return st.phase == "player_actions"; }, 300));
+        array_push(s, autotest_step(10, function(st) {
+            autotest_check(is_undefined(st.modal) && is_undefined(st[$ "volley"]) && st.active_zone[1].hp == 19, "client's attack screen closed");
+        }));
+        array_push(s, autotest_step(60, function(st) { game_do(st, "volley_start", {}); }));
+        array_push(s, autotest_step(1, undefined, function(st) { return !is_undefined(st[$ "volley"]); }, 300));
         array_push(s, shot("day3", 5));
         array_push(s, autotest_step(30, function(st) { network_leave_room(st); }));
         array_push(s, autotest_step(30, function(st) { autotest_check(st.screen == "online_browser" && !st.is_online, "client left cleanly"); autotest_finish(); }));
@@ -566,11 +657,11 @@ function autotest_scenario_logic() {
         autotest_check(game_do(st, "craft_metal", {}) && st.storage.metal == 1, "forge metal at the Workstation");
         var t0 = st.towers[0];
         t0.alive = false; t0.hp = 0;
-        st.storage.gold = 50; st.storage.power_gem = 4; st.storage.metal = 10;
+        st.storage.gold = 35; st.storage.power_gem = 4; st.storage.metal = 10;
         autotest_check(game_do(st, "rebuild_tower", { tower: 0 }) && t0.alive && t0.hp == t0.max_hp && t0.rebuilt, "rebuild fallen tower");
-        autotest_check(st.storage.gold == 0 && st.storage.power_gem == 0 && st.storage.metal == 0, "rebuild costs 50g, 4 gems, 10 metal");
+        autotest_check(st.storage.gold == 0 && st.storage.power_gem == 0 && st.storage.metal == 0, "rebuild costs 35g, 4 gems, 10 metal");
         t0.alive = false; t0.hp = 0;
-        st.storage.gold = 50; st.storage.power_gem = 4; st.storage.metal = 10;
+        st.storage.gold = 35; st.storage.power_gem = 4; st.storage.metal = 10;
         autotest_check(!game_do(st, "rebuild_tower", { tower: 0 }) && !t0.alive, "a tower can only be rebuilt once");
         var t1 = st.towers[1];
         st.storage.gold = 45; st.storage.power_gem = 3; st.storage.metal = 10;
@@ -633,11 +724,45 @@ function autotest_scenario_logic() {
         var v2 = game_spawn_alien(st, "drone", "active");
         pl.energy = 9;
         autotest_check(game_do(st, "volley_start", {}) && st.phase == "combat_weapons" && st.modal.type == "tactical_combat" && st.tower_weapon_shots[0] == 2, "manual fire opens the attack screen with the turret's 2 shots");
-        autotest_check(pl.energy == 9 - game_fire_cost(st, pl), "volley costs the fire Energy");
+        var fcost = game_fire_cost(st, pl);
+        autotest_check(pl.energy == 9, "manning the gun is free until it fires");
         game_do(st, "combat_fire", { tower: 0, target: 1 });
+        autotest_check(pl.energy == 9 - fcost && st.towers[0].manual_powers_this_turn == 1, "the first shot pays for the salvo");
         game_do(st, "combat_fire", { tower: 0, target: 1 });
+        autotest_check(pl.energy == 9 - fcost, "the salvo's second shot is free");
+        for (var k = 0; k < 200; k++) game_combat_update(st);
+        autotest_check(st.phase == "combat_weapons" && st.tower_weapon_shots[0] == 2 && !st.tower_weapon_used[0] && v2.hp == 1 && v1.hp == 9, "the gun reloads and the screen stays open");
+        game_do(st, "combat_fire", { tower: 0, target: 0 });
+        game_do(st, "combat_fire", { tower: 0, target: 0 });
+        for (var k = 0; k < 200; k++) game_combat_update(st);
+        autotest_check(pl.energy == 9 - fcost * 2 && v1.hp == 1 && st.towers[0].manual_powers_this_turn == 2, "fired again: more Energy, second day of cooldown");
+        game_do(st, "combat_select", { tower: 1 });
+        autotest_check(st.combat_selected_tower == 0 && st.tower_weapon_used[1] && st.tower_weapon_used[2] && st.tower_weapon_used[3], "other towers stay offline and can't be armed");
+        game_do(st, "combat_skip", {});
         for (var k = 0; k < 200 && st.phase != "player_actions"; k++) game_combat_update(st);
-        autotest_check(st.phase == "player_actions" && is_undefined(st[$ "volley"]) && v2.hp == 1 && v1.hp == 9, "volley shots land, then the squad is back at the base (no alien retaliation)");
+        autotest_check(st.phase == "player_actions" && is_undefined(st[$ "volley"]) && is_undefined(st.modal), "leaving closes the attack screen");
+        game_advance_wave_phase(st);
+        autotest_check(st.towers[0].manual_cooldown == 2, "firing twice gives exactly 2 days of cooldown");
+        st.phase = "player_actions"; st.modal = undefined; st.spawn_zone = [];
+
+        // Leaving while a shot is still in the air lets it land, and running out of Energy closes the gun
+        st.active_zone = [];
+        var v3 = game_spawn_alien(st, "goliath", "active");
+        pl.energy = fcost + 1; st.towers[0].manual_cooldown = 0; st.towers[0].manual_powers_this_turn = 0;
+        game_do(st, "volley_start", {});
+        game_do(st, "combat_fire", { tower: 0, target: 0 });
+        game_do(st, "combat_skip", {});
+        autotest_check(st.phase == "combat_weapons", "leaving waits for shots in the air");
+        for (var k = 0; k < 60; k++) game_combat_update(st);
+        autotest_check(st.phase == "player_actions" && v3.hp == 31, "the shot lands, then the screen closes");
+        pl.energy = fcost + 1; st.towers[0].manual_cooldown = 0; st.towers[0].manual_powers_this_turn = 0;
+        game_do(st, "volley_start", {});
+        game_do(st, "combat_fire", { tower: 0, target: 0 });
+        game_do(st, "combat_fire", { tower: 0, target: 0 });
+        autotest_check(!game_do(st, "combat_fire", { tower: 0, target: 0 }), "can't fire without Energy");
+        for (var k = 0; k < 300 && st.phase != "player_actions"; k++) game_combat_update(st);
+        autotest_check(st.phase == "player_actions" && pl.energy == 1, "out of Energy: the screen closes by itself");
+        st.towers[0].manual_cooldown = 0; st.towers[0].manual_powers_this_turn = 0;
 
         // A manual Tesla shocks everything, and the shock carries into the night's attack
         var cat2 = game_get_weapon_catalog();
@@ -650,8 +775,9 @@ function autotest_scenario_logic() {
         pl.node = "tower_2"; pl.energy = 9;
         autotest_check(game_do(st, "volley_start", {}), "Tesla volley opens");
         autotest_check(game_do(st, "combat_tesla", { tower: 1 }) && s1.tesla_weakened && s2.tesla_weakened && s1.hp < 9, "manual Tesla hits every alien and shocks them");
-        for (var k = 0; k < 200 && st.phase != "player_actions"; k++) game_combat_update(st);
-        autotest_check(st.phase == "player_actions", "Tesla volley closes");
+        autotest_check(!st.tower_weapon_used[1] && st.phase == "combat_weapons", "the Tesla can be discharged again");
+        game_do(st, "combat_skip", {});
+        autotest_check(st.phase == "player_actions" && is_undefined(st.modal), "Tesla volley closes");
         game_begin_defense(st);
         autotest_check(s1.tesla_weakened && s2.tesla_weakened, "the shock is still on the aliens when the night's defense starts");
         st.phase = "player_actions"; st.modal = undefined; st.active_zone = [];
@@ -661,7 +787,7 @@ function autotest_scenario_logic() {
         pl.node = "tower_1"; pl.energy = 9; st.towers[0].manual_cooldown = 0; st.towers[0].manual_powers_this_turn = 0;
         game_do(st, "volley_start", {});
         game_do(st, "combat_skip", {});
-        autotest_check(st.phase == "player_actions" && pl.energy == 9 && st.towers[0].manual_powers_this_turn == 0, "standing down without firing refunds the Energy");
+        autotest_check(st.phase == "player_actions" && pl.energy == 9 && st.towers[0].manual_powers_this_turn == 0, "leaving without firing costs nothing");
         st.active_zone = [];
 
         // Resource Drone: 3 resource cards every morning
@@ -693,8 +819,67 @@ function autotest_scenario_logic() {
         game_do(st, "combat_fire", { tower: 0, target: 0 });
         game_do(st, "combat_fire", { tower: 0, target: 0 });
         for (var g = 0; g < 3; g++) game_do(st, "combat_fire", { tower: 0, target: 1 });
-        for (var k = 0; k < 200 && st.phase != "player_actions"; k++) game_combat_update(st);
+        for (var k = 0; k < 200; k++) game_combat_update(st);
+        game_do(st, "combat_skip", {});
         autotest_check(!gh.alive && gd.hp <= 6 && gd.hp >= 5 && st.phase == "player_actions", "Gatling: 2 shots kill a Hatchling, the rest hit the Drone");
+
+        // Every alien ability announces itself
+        var has_fx = function(st2, kind) {
+            for (var q = 0; q < array_length(st2.ability_fx); q++) if (st2.ability_fx[q].kind == kind) return true;
+            return false;
+        };
+        st.phase = "player_actions"; st.ability_fx = []; st.active_zone = []; st.spawn_zone = [];
+        for (var t = 0; t < 4; t++) { st.towers[t].alive = true; st.towers[t].max_hp = 200; st.towers[t].hp = 200; }
+        var sc = game_spawn_alien(st, "screamer", "active");
+        var sd = game_spawn_alien(st, "drone", "active");
+        autotest_check(game_alien_scream_bonus(st, sd) == 1 && game_alien_scream_bonus(st, sc) == 0, "Screamer boosts others, not itself");
+        autotest_check(game_ability_fx_screams(st) && has_fx(st, "scream") && st.ability_fx[0].targets[0] == sd.uid, "Screamer shriek targets the aliens it boosts");
+        game_spawn_alien(st, "leech", "active"); game_spawn_alien(st, "the_syphon", "active"); game_spawn_alien(st, "drooper", "active");
+        var fz = game_spawn_alien(st, "drone", "active"); fz.frozen = true;
+        var sk = game_spawn_alien(st, "drone", "active"); sk.tesla_weakened = true;
+        st.phase = "combat_aliens"; st.combat_subphase = "alien_attacks"; st.alien_attack_idx = 0; st.combat_projectiles = [];
+        while (game_spawn_next_alien_projectile(st)) {}
+        autotest_check(has_fx(st, "heal") && has_fx(st, "syphon") && has_fx(st, "barrage") && has_fx(st, "thaw") && has_fx(st, "weak"), "Leech, Syphon, Drooper, frozen and shocked indicators");
+        st.combat_projectiles = [];
+        st.phase = "player_actions"; st.active_zone = [];
+        st.towers[0].weapon.alive = true; st.towers[0].weapon.hp = 12; st.towers[0].weapon.bonus_damage = 0;
+        var gu = game_spawn_alien(st, "goliath", "active"), ac = game_spawn_alien(st, "acid_spitter", "active");
+        game_apply_projectile_impact(st, { alien: gu, target_tower_idx: 0, damage: 6, is_acid_spitter: false, skips_weapon: true });
+        game_apply_projectile_impact(st, { alien: ac, target_tower_idx: 0, damage: 2, is_acid_spitter: true, skips_weapon: false });
+        autotest_check(has_fx(st, "smash") && has_fx(st, "acid"), "Goliath and Acid Spitter indicators");
+        st.active_zone = [];
+        game_spawn_alien(st, "armorback", "active");
+        st.towers[0].weapon.alive = true; st.towers[0].weapon.hp = 12; st.towers[0].weapon.damage = 4;
+        game_apply_weapon_damage(st, st.towers[0].weapon, 0);
+        var sab = game_spawn_alien(st, "saboteur", "active"); sab.hp = 1;
+        game_apply_weapon_damage(st, st.towers[0].weapon, 1);
+        st.active_zone = [];
+        game_spawn_alien(st, "apex_predator", "active");
+        st.towers[0].weapon.damage = 20;
+        st.ability_fx = [];
+        game_apply_weapon_damage(st, st.towers[0].weapon, 0);
+        autotest_check(has_fx(st, "armor"), "Apex Predator damage cap indicator");
+        st.active_zone = [];
+        game_spawn_alien(st, "armorback", "active"); var sab2 = game_spawn_alien(st, "saboteur", "active"); sab2.hp = 1;
+        st.towers[0].weapon.damage = 4; st.towers[0].weapon.hp = 12; st.ability_fx = [];
+        game_apply_weapon_damage(st, st.towers[0].weapon, 0);
+        game_apply_weapon_damage(st, st.towers[0].weapon, 1);
+        autotest_check(has_fx(st, "armor") && has_fx(st, "sabotage"), "Armorback and Saboteur indicators");
+        st.active_zone = []; st.spawn_zone = []; st.ability_fx = [];
+        game_spawn_alien(st, "hatcher", "active"); game_spawn_alien(st, "alien_queen", "active");
+        game_advance_wave_phase(st);
+        autotest_check(has_fx(st, "hatch") && has_fx(st, "summon"), "Hatcher and Queen indicators");
+        st.ability_fx = []; st.active_zone = [];
+        game_spawn_alien(st, "broodlord", "active");
+        autotest_check(has_fx(st, "summon"), "Broodlord indicator");
+        st.active_zone = []; st.ability_fx = [];
+        game_spawn_alien(st, "emp_weaver", "active"); game_spawn_alien(st, "scout", "active");
+        st.phase = "player_actions"; st.towers[0].weapon.alive = true; st.towers[0].weapon.hp = 12;
+        st.towers[1].weapon.alive = true; st.towers[1].weapon.hp = 6;
+        game_begin_defense(st);
+        autotest_check(has_fx(st, "emp") && has_fx(st, "taunt"), "EMP Weaver and Scout indicators");
+        st.phase = "player_actions"; st.modal = undefined; st.active_zone = []; st.spawn_zone = []; st.ability_fx = []; st.turn_popup_timer = 0;
+        for (var t = 0; t < 4; t++) { st.towers[t].max_hp = 10; st.towers[t].hp = 10; }
 
         // Flat 5-gold reroll
         pl.node = "shop"; pl.energy = 9; st.storage.gold = 10;

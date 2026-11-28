@@ -12,7 +12,7 @@
 
 #macro NET_PORT_TCP 6510
 #macro NET_PORT_UDP 6511
-#macro NET_PROTOCOL 4
+#macro NET_PROTOCOL 5
 #macro NET_MAX_PLAYERS 4
 
 function network_init_manager(state) {
@@ -365,6 +365,7 @@ function network_host_on_client_lost(state, sock) {
             pl.energy = 0;
             game_log(state, pl.name + " lost connection. Their operative will stand by.");
             state.net_dirty = true;
+            if (!is_undefined(state[$ "volley"]) && state.volley.player == cl.p_idx) game_volley_end(state); // don't leave the squad stuck on their attack screen
             if (state.phase == "player_actions" && game_check_all_players_ready(state)) {
                 game_online_all_ready(state);
             }
@@ -714,6 +715,9 @@ function net_snapshot_build(state, include_logs) {
             used: state.tower_weapon_used,
             selected: state.combat_selected_tower,
             volley_tower: is_undefined(state[$ "volley"]) ? -1 : state.volley.tower,
+            volley_player: is_undefined(state[$ "volley"]) ? 0 : state.volley.player,
+            volley_paid: is_undefined(state[$ "volley"]) ? false : state.volley.paid,
+            volley_salvos: is_undefined(state[$ "volley"]) ? 0 : state.volley.salvos,
             pproj: pproj,
             aproj: aproj
         }
@@ -840,7 +844,7 @@ function net_snapshot_apply(state, snap) {
     state.tower_weapon_used = cb.used;
     state.combat_selected_tower = cb.selected;
     var vt_snap = cb[$ "volley_tower"] ?? -1;
-    state.volley = (vt_snap >= 0) ? { tower: vt_snap } : undefined;
+    state.volley = (vt_snap >= 0) ? { tower: vt_snap, player: cb.volley_player, paid: cb.volley_paid, salvos: cb.volley_salvos, closing: false } : undefined;
     state.combat_player_projectiles = cb.pproj;
     // Rebuild alien projectiles with a lightweight alien stub for rendering
     state.combat_projectiles = [];

@@ -1,4 +1,4 @@
-/// @desc Data structures and definitions for Alien Game
+/// @desc Data structures and definitions for Alien Attack
 
 function game_get_map_nodes() {
     var nodes = {};

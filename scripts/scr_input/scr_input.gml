@@ -23,9 +23,12 @@ function input_step(state) {
         } else {
             game_combat_visual_update(state);
         }
-        if (is_undefined(state.modal) && state.phase != "game_over" && state.phase != "victory") {
+        // The update above may just have ended the fight (a day-time volley), so check the phase again
+        if (is_undefined(state.modal) && (state.phase == "combat_weapons" || state.phase == "combat_aliens")) {
             state.modal = { type: "tactical_combat" };
         }
+    } else if (state.screen == "game" && !is_undefined(state.modal) && state.modal.type == "tactical_combat") {
+        state.modal = undefined; // never leave the attack screen up outside combat
     }
 
     input_display_hotkeys(state);
@@ -106,6 +109,14 @@ function input_tick_effects(state) {
     for (var r = array_length(state.combat_arcs) - 1; r >= 0; r--) {
         state.combat_arcs[r].life--;
         if (state.combat_arcs[r].life <= 0) array_delete(state.combat_arcs, r, 1);
+    }
+    var ab_fast = state.combat_speed_2x && (state.phase == "combat_weapons" || state.phase == "combat_aliens");
+    for (var ab = array_length(state.ability_fx) - 1; ab >= 0; ab--) {
+        var af = state.ability_fx[ab];
+        if (af.wait > 0) { af.wait -= ab_fast ? 2 : 1; continue; }
+        if (af.life == af.max_life && af.sound != "") game_play_sfx(af.sound, 0.9);
+        af.life -= ab_fast ? 2 : 1;
+        if (af.life <= 0) array_delete(state.ability_fx, ab, 1);
     }
     if (state.combat_speed_2x && state.turn_popup_timer > 0 && (state.phase == "combat_weapons" || state.phase == "combat_aliens")) state.turn_popup_timer--;
     for (var c = array_length(state.combat_texts) - 1; c >= 0; c--) {
@@ -356,7 +367,15 @@ function input_settings(state, mx, my, clicked, esc) {
     }
 }
 
+/// @desc keyboard_check_pressed that the test harness can trigger without touching the real keyboard
+function input_key(k) {
+    if (autotest_active() && (global.at[$ "key"] ?? -1) == k) { global.at.key = -1; return true; }
+    return keyboard_check_pressed(k);
+}
+
 function input_combat(state, mx, my, clicked, esc) {
+    var volley = !is_undefined(state[$ "volley"]);
+    if (volley && (esc || input_key(vk_space))) { game_do(state, "combat_skip", {}); return; } // leave the gun
     if (esc) { state.modal = { type: "pause" }; game_play_sfx("click"); return; }
     if (clicked && state.combat_speed_btn_hover) { game_do(state, "combat_speed", {}); return; }
     if (keyboard_check_pressed(vk_tab)) { game_do(state, "combat_speed", {}); return; }
@@ -375,11 +394,15 @@ function input_combat(state, mx, my, clicked, esc) {
     }
     var sel = state.combat_selected_tower;
     if (keyboard_check_pressed(vk_space)) {
-        if (sel >= 0 && sel < 4 && !state.tower_weapon_used[sel] && !is_undefined(state.towers[sel].weapon) && state.towers[sel].weapon.catalog_id == "tesla") {
+        if (!volley && sel >= 0 && sel < 4 && !state.tower_weapon_used[sel] && !is_undefined(state.towers[sel].weapon) && state.towers[sel].weapon.catalog_id == "tesla") {
             game_do(state, "combat_tesla", { tower: sel });
         } else {
             game_do(state, "combat_skip", {});
         }
+        return;
+    }
+    if (volley && input_key(ord("F")) && sel >= 0 && !is_undefined(state.towers[sel].weapon) && state.towers[sel].weapon.catalog_id == "tesla") {
+        game_do(state, "combat_tesla", { tower: sel });
         return;
     }
     if (!clicked) return;

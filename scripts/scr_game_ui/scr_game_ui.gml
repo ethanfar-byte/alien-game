@@ -1,4 +1,4 @@
-/// @desc UI rendering and interaction drawing for Alien Game
+/// @desc UI rendering and interaction drawing for Alien Attack
 
 function ui_point_in_rect(px, py, rx, ry, rw, rh) {
     return (px >= rx && px <= rx + rw && py >= ry && py <= ry + rh);
@@ -310,9 +310,24 @@ function ui_draw_modal_body(state, mx, my) {
         var prompt_str = "";
         var prompt_col = c_white;
         if (state.combat_subphase == "player_weapons") {
-            if (!is_undefined(vol_ui) && state.tower_weapon_used[vol_ui.tower]) {
-                prompt_str = "VOLLEY COMPLETE: Shocked, Frozen and Burning effects stay on the aliens into tonight's attack.";
-                prompt_col = make_color_rgb(255, 200, 90);
+            if (!is_undefined(vol_ui)) {
+                var v_pl = state.players[vol_ui.player];
+                var v_tw = state.towers[vol_ui.tower];
+                var v_name = is_undefined(v_tw.weapon) ? "weapon" : v_tw.weapon.name;
+                var v_cd = v_tw.manual_powers_this_turn;
+                var v_cost = game_fire_cost(state, v_pl);
+                var v_shots = state.tower_weapon_shots[vol_ui.tower];
+                prompt_col = make_color_rgb(100, 230, 255);
+                if (state.is_online && game_local_player_idx(state) != vol_ui.player) {
+                    prompt_str = string_upper(v_pl.name) + " IS FIRING THE " + string_upper(v_name) + "...";
+                } else if (state.tower_weapon_used[vol_ui.tower]) {
+                    prompt_str = (array_length(state.active_zone) == 0) ? "WALLS CLEAR: every alien is down!" : "OUT OF ENERGY: Shocked, Frozen and Burning effects stay on the aliens into tonight's attack.";
+                    prompt_col = make_color_rgb(255, 200, 90);
+                } else if (vol_ui.paid) {
+                    prompt_str = "FIRING " + string_upper(v_name) + ": click an alien (" + string(v_shots) + " shot" + ((v_shots == 1) ? "" : "s") + " left in this salvo)";
+                } else {
+                    prompt_str = ((vol_ui.salvos == 0) ? "FIRE " : "FIRE AGAIN: ") + string_upper(v_name) + " - " + string(v_cost) + " of your " + string(v_pl.energy) + " Energy.  Cooldown if you fire: " + string(v_cd + 1) + " day" + ((v_cd == 0) ? "" : "s") + ".";
+                }
             } else if (state.combat_selected_tower >= 0 && !state.tower_weapon_used[state.combat_selected_tower]) {
                 var sel_tw = state.towers[state.combat_selected_tower];
                 var sel_w = sel_tw.weapon;
@@ -361,11 +376,12 @@ function ui_draw_modal_body(state, mx, my) {
             var adv_lbl = "End Volley";
             var adv_tip = "End weapons attack phase immediately and proceed to alien retaliation.";
             if (!is_undefined(vol_ui)) {
-                var v_unfired = !state.tower_weapon_used[vol_ui.tower] && state.tower_weapon_shots[vol_ui.tower] == state.tower_weapon_max_shots[vol_ui.tower];
-                adv_lbl = v_unfired ? "Stand Down" : "Back to Base";
-                adv_tip = v_unfired ? "Close the attack screen without firing (Energy refunded)." : "Return to the base. Any remaining shots are lost.";
+                adv_lbl = (vol_ui.salvos == 0) ? "Cancel" : "Back to Base";
+                adv_tip = (vol_ui.salvos == 0) ? "Close the attack screen without firing." : (vol_ui.paid ? "Return to the base. The rest of this salvo is lost." : "Return to the base.");
             }
-            state.combat_advance_hover = ui_draw_button(adv_x, adv_y, adv_w, adv_h, adv_lbl, array_length(state.combat_player_projectiles) == 0, false, mx, my, is_undefined(vol_ui) ? "danger" : "default", "Space");
+            var adv_on = is_undefined(vol_ui) ? (array_length(state.combat_player_projectiles) == 0)
+                                              : (game_local_player_idx(state) == vol_ui.player || game_local_player_idx(state) == 0);
+            state.combat_advance_hover = ui_draw_button(adv_x, adv_y, adv_w, adv_h, adv_lbl, adv_on, false, mx, my, is_undefined(vol_ui) ? "danger" : "default", "Space");
             if (state.combat_advance_hover) {
                 state.hover_tooltip = adv_tip;
             }
@@ -676,6 +692,7 @@ function ui_draw_modal_body(state, mx, my) {
         }
         // Splash / pierce arcs
         ui_draw_combat_arcs(state);
+        ui_draw_ability_fx(state, true);
         // Floating damage numbers
         if (is_array(state.combat_texts)) {
             draw_set_halign(fa_center); draw_set_valign(fa_middle);
@@ -1088,15 +1105,16 @@ function ui_draw_title_screen(state, mx, my) {
     draw_set_color(C_ACCENT);
     draw_text(lx + 4, ly - 82, "CO-OP OUTPOST DEFENSE   //   1-4 OPERATIVES   //   LOCAL & LAN");
     draw_set_color(C_ACCENT);
-    draw_line_width(lx, ly - 64, lx + 120 * intro + 520, ly - 64, 2);
     draw_set_font(fnt_title);
+    var title_w = string_width("ALIEN ATTACK");
+    draw_line_width(lx, ly - 64, lx + 120 * intro + title_w - 120, ly - 64, 2);
     ui_glow(lx + 360, ly + 10, 260, C_ACCENT, 0.12 + 0.04 * sin(t * 2));
     draw_set_alpha(0.6);
     draw_set_color(C_ACCENT_D);
-    draw_text(lx + 4, ly + 6, "ALIEN GAME");
+    draw_text(lx + 4, ly + 6, "ALIEN ATTACK");
     draw_set_alpha(1);
     draw_set_color(c_white);
-    draw_text(lx, ly, "ALIEN GAME");
+    draw_text(lx, ly, "ALIEN ATTACK");
     draw_set_font(fnt_h2);
     draw_set_color(C_AMBER);
     draw_text(lx + 6, ly + 74, "HOLD THE OUTPOST FOR 20 DAYS");

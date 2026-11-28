@@ -14,7 +14,7 @@ function game_sfx_names() {
             "step", "move",
             "shoot", "fire_turret", "fire_gatling_gun", "fire_cannon", "fire_makeshift_cannon", "fire_railgun", "fire_lazer_gun",
             "fire_flamethrower", "fire_plasma_mortar", "fire_cryo_emitter", "zap",
-            "hit", "kill", "alien", "alien_arrive", "tower_hit", "tower_down", "shield",
+            "hit", "kill", "alien", "alien_arrive", "tower_hit", "tower_down", "shield", "scream", "hatch", "summon", "emp", "drain",
             "wave", "day", "alarm", "victory", "defeat"];
 }
 

@@ -3,7 +3,7 @@
 400 complete games were played by an automated bot using the real game rules (same action, combat and wave code as the game; only animations and sound were skipped). Re-run any time with:
 
 ```
-"Alien Game.exe" -autotest balance
+"Alien Attack.exe" -autotest balance
 ```
 
 Results are written to `%LOCALAPPDATA%\Alien_Game\autotest\balance.log`.

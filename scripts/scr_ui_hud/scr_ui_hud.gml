@@ -859,7 +859,7 @@ function ui_context_actions(state, pl) {
             var f_ok = can_act && gun && tw.manual_cooldown <= 0 && pl.energy >= fc && array_length(state.active_zone) > 0;
             var f_lbl = !gun ? "Support" : ((tw.manual_cooldown > 0) ? ("Cooldown " + string(tw.manual_cooldown)) : ("Fire  " + string(fc) + "E"));
             var f_why = !gun ? "Support structures can't fire." : ((tw.manual_cooldown > 0) ? "Still cooling down." : ((array_length(state.active_zone) == 0) ? "No hostiles at the walls." : ("Need " + string(fc) + " energy.")));
-            return [[f_lbl, "F", f_ok, "amber", "@fire", {}, "Open the attack screen and aim the " + tw.weapon.name + ((tw.weapon.catalog_id == "tesla") ? " (hits every alien)" : (" (" + string(game_weapon_shots(tw.weapon)) + " shot" + ((game_weapon_shots(tw.weapon) > 1) ? "s" : "") + ")")) + ". Its effects stay on the aliens into tonight's attack.", f_why],
+            return [[f_lbl, "F", f_ok, "amber", "@fire", {}, "Open the attack screen and aim the " + tw.weapon.name + ((tw.weapon.catalog_id == "tesla") ? " (hits every alien)" : (" (" + string(game_weapon_shots(tw.weapon)) + " shot" + ((game_weapon_shots(tw.weapon) > 1) ? "s" : "") + ")")) + ". Fire as often as your Energy allows - every firing adds a day of cooldown. Its effects stay on the aliens into tonight's attack.", f_why],
                     ["Demolish", "X", can_act && pl.energy >= task, "danger", "dismantle", {}, "Tear down the " + tw.weapon.name + " (" + string(tw.weapon.hp) + "/" + string(tw.weapon.max_hp) + " HP) to free this hardpoint for a new weapon.\nSalvage: " + game_res_list_string(game_demolish_refund(tw.weapon)) + " (" + string(round(75 * tw.weapon.hp / max(1, tw.weapon.max_hp))) + "% of its materials - 75% at full health).", "Need " + string(task) + " energy."]];
     }
     return [view_shop, view_ws];
@@ -941,6 +941,7 @@ function ui_draw_threat_lanes(state, mx, my) {
         var max_cards = floor((L.act_x2 - cx0 - 10) / L.card_step);
         for (var s = 0; s < min(max_cards, array_length(state.spawn_zone)); s++) {
             ui_draw_alien_card(state, cx0 + s * L.card_step, y1 + 8, L.card_w, y2 - y1 - 16, state.spawn_zone[s], false, mx, my, s);
+            state.abil_pos[$ string(state.spawn_zone[s].uid)] = [cx0 + s * L.card_step + L.card_w * 0.5, (y1 + y2) * 0.5, current_time];
         }
     }
 
@@ -1007,7 +1008,8 @@ function ui_draw_threat_lanes(state, mx, my) {
             if (cx + L.card_w < 0 || cx > surf_w) continue;
             if (variable_struct_exists(idx_of, uid_s)) {
                 var a2 = idx_of[$ uid_s];
-                ui_draw_alien_card(state, cx, 3, L.card_w, card_h, state.active_zone[a2], true, m_rel_x, m_rel_y, a2);
+                ui_draw_alien_card(state, cx + ui_ability_shake(state, state.active_zone[a2].uid), 3, L.card_w, card_h, state.active_zone[a2], true, m_rel_x, m_rel_y, a2);
+                state.abil_pos[$ uid_s] = [zone_x + cx + L.card_w * 0.5, y1 + 8 + card_h * 0.5, current_time];
             } else {
                 ui_draw_dead_card(cx, 3, L.card_w, card_h, ui_find_dying(state, lane_order[oi]));
             }
@@ -1076,9 +1078,7 @@ function ui_draw_alien_card(state, cx, cy, cw, ch, alien, is_active, mx, my, ali
     draw_set_halign(fa_left); draw_set_valign(fa_middle);
     draw_set_color(C_TEXT);
     draw_text(cx + 8, y0 + ch - 13, string(max(0, alien.hp)) + "/" + string(alien.max_hp));
-    draw_set_halign(fa_right);
-    draw_set_color(C_WEAPON);
-    draw_text(cx + cw - 8, y0 + ch - 13, string(alien.damage) + " ATK");
+    ui_draw_alien_attack(state, alien, cx + cw - 8, y0 + ch - 13, is_active);
     // Status tags
     var tag = "";
     var tag_col = C_WARN;
@@ -1364,6 +1364,7 @@ function ui_draw_gui(state, mx, my) {
     ui_draw_right_panel(state, bmx, bmy);
     ui_draw_bottom_panel(state, bmx, bmy);
     if (!is_undefined(state.modal)) { state.hover_tooltip = ""; state.active_alien_hover = -1; }
+    else ui_draw_ability_fx(state, false);
 
     if (state.phase == "game_over" && is_undefined(state.modal)) state.modal = { type: "game_over" };
     ui_draw_modals(state, mx, my);
@@ -1561,6 +1562,7 @@ function ui_draw_combat_battlefield(state, mx0, mw, y1, y2) {
 }
 
 function ui_draw_combat_alien_card(state, x, y, w, h, al, idx, hov, locked, is_scout) {
+    x += ui_ability_shake(state, al.uid);
     var tier_col = (al.tier == 1) ? make_color_rgb(110, 210, 120) : ((al.tier == 2) ? C_AMBER : C_BAD);
     var flash = al[$ "flash"] ?? 0;
     var targetable = (state.combat_subphase == "player_weapons" && !locked);
@@ -1613,9 +1615,7 @@ function ui_draw_combat_alien_card(state, x, y, w, h, al, idx, hov, locked, is_s
     draw_set_halign(fa_left); draw_set_valign(fa_middle);
     draw_set_color(C_TEXT);
     draw_text(x + 10, hp_y + 22, string(max(0, al.hp)) + " / " + string(al.max_hp));
-    draw_set_halign(fa_right);
-    draw_set_color(C_WEAPON);
-    draw_text(x + w - 10, hp_y + 22, string(al.damage) + " ATK");
+    ui_draw_alien_attack(state, al, x + w - 10, hp_y + 22, true);
 
     // Status chips
     var chips = [];
@@ -1720,10 +1720,11 @@ function ui_draw_combat_tower_card(state, t, x, y, w, h, mx, my) {
 
     // Status pill
     var st_lbl = "READY", st_col = C_GOOD;
-    if (wep.disabled) { st_lbl = "EMP DISABLED"; st_col = C_ACCENT; }
+    var vol = state[$ "volley"];
+    if (!is_undefined(vol) && vol.tower != t) { st_lbl = "OFFLINE"; st_col = C_FAINT; }
+    else if (wep.disabled && is_undefined(vol)) { st_lbl = "EMP DISABLED"; st_col = C_ACCENT; }
     else if (wep.damage <= 0) { st_lbl = "SUPPORT"; st_col = C_DIM; }
-    else if (used && !is_undefined(state[$ "volley"]) && state.volley.tower != t) { st_lbl = "STANDBY"; st_col = C_FAINT; }
-    else if (used && state.tower_weapon_max_shots[t] == 0) { st_lbl = "CHARGING"; st_col = C_WARN; }
+else if (used && state.tower_weapon_max_shots[t] == 0) { st_lbl = "CHARGING"; st_col = C_WARN; }
     else if (used) { st_lbl = "SPENT"; st_col = C_FAINT; }
     else if (sel) { st_lbl = "ARMED"; st_col = C_ACCENT; }
     draw_set_font(fnt_small);
@@ -1772,14 +1773,18 @@ function ui_draw_combat_tower_card(state, t, x, y, w, h, mx, my) {
 
     // Footer
     var fy = y + h - 50;
+    var fire_tag = is_undefined(vol) ? "" : ("  (" + string(game_fire_cost(state, state.players[vol.player])) + "E)");
     if (wep.catalog_id == "tesla" && !used && phase_w) {
-        res.tesla_hover = ui_draw_button(xo + 14, fy, w - 28, 38, "Discharge - hit every alien", true, true, mx, my, "amber", sel ? "Space" : "");
+        res.tesla_hover = ui_draw_button(xo + 14, fy, w - 28, 38, "Discharge - hit every alien" + fire_tag, true, true, mx, my, "amber", sel ? (is_undefined(vol) ? "Space" : "F") : "");
     } else {
         draw_set_font(fnt_small);
         draw_set_halign(fa_center); draw_set_valign(fa_middle);
         var hint = "", hcol = C_FAINT;
         if (!phase_w) hint = used ? "Spent for today" : "Standing by";
-        else if (used && st_lbl == "STANDBY") hint = "Not part of this volley";
+        else if (st_lbl == "OFFLINE") hint = "Offline - only the manned weapon fires";
+        else if (st_lbl == "EMP DISABLED") hint = "Disabled by an EMP Weaver";
+        else if (used && !is_undefined(vol)) hint = (array_length(state.active_zone) == 0) ? "Walls clear" : "Not enough Energy to fire again";
+        else if (sel && !is_undefined(vol)) { hint = vol.paid ? "Click an alien to fire" : ("Click an alien to fire" + fire_tag); hcol = C_ACCENT; }
         else if (used) hint = (st_lbl == "CHARGING") ? "Railgun capacitor charging - ready next wave" : "All shots fired this wave";
         else if (sel) { hint = "Click an alien to fire"; hcol = C_ACCENT; }
         else { hint = "Click or press " + string(t + 1) + " to arm"; hcol = C_AMBER; }
@@ -1964,7 +1969,7 @@ function ui_combat_alien_tip(state, al, locked) {
         var o = state.active_zone[i];
         if (o.alive && o.catalog_id == "screamer" && o != al) scream++;
     }
-    if (al.catalog_id == "screamer") scream = 0;
+    if (al.catalog_id == "screamer" || al.damage <= 0) scream = 0;
     var tip = al.name + "  -  Tier " + string(tier) + "\n";
     tip += "HP " + string(max(0, al.hp)) + " / " + string(al.max_hp) + "     Attack " + string(atk) + ((scream > 0) ? (" (+" + string(scream) + " from Screamer)") : "") + "\n";
     tip += al.ability;
@@ -2004,4 +2009,333 @@ function ui_delta_pop(key, val, px, py) {
     draw_set_color((p.d > 0) ? C_GOOD : C_BAD);
     draw_text(px, py - (1 - k) * 24, txt);
     draw_set_alpha(1);
+}
+
+// =============================================================================
+// ALIEN ABILITY INDICATORS
+// =============================================================================
+/// @desc Screen centre of an alien: its card on the attack screen, or on the board lanes. undefined if it isn't on screen
+function ui_ability_pos(state, uid, combat) {
+    if (combat) {
+        for (var i = 0; i < array_length(state.active_zone); i++) {
+            if (state.active_zone[i].uid == uid) {
+                if (i >= array_length(state.combat_alien_coords)) return undefined;
+                return game_combat_alien_anchor(state, i);
+            }
+        }
+        return undefined;
+    }
+    var lp = state.abil_pos[$ string(uid)];
+    if (is_undefined(lp) || lp[2] < current_time - 400) return undefined; // not drawn recently: gone or scrolled away
+    return lp;
+}
+
+/// @desc Screen centre of a tower: its card on the attack screen, or its node on the board
+function ui_ability_tower_pos(state, t, combat) {
+    if (combat) {
+        if (t >= array_length(state.combat_tower_coords)) return undefined;
+        var c = state.combat_tower_coords[t];
+        return [c[0], c[1] + 150];
+    }
+    var nd = state.nodes[$ state.towers[t].node_id];
+    return is_undefined(nd) ? undefined : [nd.x, nd.y];
+}
+
+/// @desc Sideways shake of a card while its alien uses a violent ability
+function ui_ability_shake(state, uid) {
+    for (var i = 0; i < array_length(state.ability_fx); i++) {
+        var f = state.ability_fx[i];
+        if (f.uid != uid || f.wait > 0) continue;
+        var p = 1 - f.life / f.max_life;
+        if (f.kind == "scream" && p < 0.6) return sin(current_time * 0.09) * 5 * (1 - p / 0.6);
+        if ((f.kind == "barrage" || f.kind == "emp" || f.kind == "hatch") && p < 0.35) return sin(current_time * 0.07) * 3;
+    }
+    return 0;
+}
+
+/// @desc Little upward chevrons ("boosted")
+function ui_ability_chevrons(cx, cy, size, col, p, alpha) {
+    for (var k = 0; k < 3; k++) {
+        var rise = frac(p * 1.6 + k / 3);
+        var yy = cy + size * (0.6 - rise * 1.4);
+        draw_set_alpha(alpha * sin(rise * pi));
+        draw_set_color(col);
+        draw_line_width(cx - size * 0.45, yy + size * 0.3, cx, yy, 4);
+        draw_line_width(cx, yy, cx + size * 0.45, yy + size * 0.3, 4);
+    }
+    draw_set_alpha(1);
+}
+
+/// @desc Jagged electric bolt between two points
+function ui_ability_bolt(x1, y1, x2, y2, col, head, alpha, seed) {
+    var px = x1, py = y1;
+    for (var k = 1; k <= 12; k++) {
+        var tt = k / 12;
+        if (tt > head) break;
+        var j = (k == 12) ? 0 : 1;
+        var nx = lerp(x1, x2, tt) + j * sin(seed + k * 12.9 + current_time * 0.03) * 16;
+        var ny = lerp(y1, y2, tt) + j * cos(seed * 0.7 + k * 78.2 + current_time * 0.025) * 12;
+        draw_set_alpha(alpha * 0.45);
+        draw_set_color(col);
+        draw_line_width(px, py, nx, ny, 9);
+        draw_set_alpha(alpha);
+        draw_set_color(c_white);
+        draw_line_width(px, py, nx, ny, 2);
+        px = nx; py = ny;
+    }
+    draw_set_alpha(1);
+}
+
+/// @desc Draws every active ability indicator, on the attack screen (combat) or over the board
+function ui_draw_ability_fx(state, combat) {
+    var sc = combat ? 1 : 0.62;
+    for (var i = 0; i < array_length(state.ability_fx); i++) {
+        var f = state.ability_fx[i];
+        if (f.wait > 0) continue;
+        var pos = ui_ability_pos(state, f.uid, combat);
+        if (is_undefined(pos)) {
+            // The alien just died (e.g. a Saboteur): play it where its card was
+            if (!combat || f.x < 0) continue;
+            pos = [f.x, f.y];
+        }
+        var x0 = pos[0], y0 = pos[1];
+        var p = 1 - f.life / f.max_life;
+        var fade = clamp((1 - p) * 3, 0, 1);
+        var col = f.col;
+
+        switch (f.kind) {
+            case "scream": {
+                // Shock rings roll out of the Screamer across the whole row
+                ui_glow(x0, y0, 120 * sc, col, 0.5 * fade);
+                for (var k = 0; k < 5; k++) {
+                    var rp = p * 1.9 - k * 0.14;
+                    if (rp <= 0 || rp >= 1) continue;
+                    draw_set_alpha((1 - rp) * 0.9);
+                    draw_set_color(col);
+                    var rr = (30 + rp * 620) * sc;
+                    draw_ellipse(x0 - rr, y0 - rr * 0.42, x0 + rr, y0 + rr * 0.42, true);
+                    draw_ellipse(x0 - rr - 2, y0 - rr * 0.42 - 2, x0 + rr + 2, y0 + rr * 0.42 + 2, true);
+                }
+                draw_set_alpha(1);
+                // ...and each alien it reaches powers up
+                for (var k = 0; k < array_length(f.targets); k++) {
+                    var tp = ui_ability_pos(state, f.targets[k], combat);
+                    if (is_undefined(tp)) continue;
+                    var reach = clamp(abs(tp[0] - x0) / (620 * sc), 0, 1) * 0.4 + 0.12;
+                    if (p < reach) continue;
+                    var bp = clamp((p - reach) / max(0.01, 1 - reach), 0, 1);
+                    var ba = sin(bp * pi);
+                    ui_glow(tp[0], tp[1], 105 * sc, C_BAD, 0.55 * ba);
+                    ui_ability_chevrons(tp[0], tp[1], 46 * sc, C_BAD, bp, ba);
+                    draw_set_alpha(clamp(ba * 1.6, 0, 1));
+                    draw_set_font(combat ? fnt_h2 : fnt_bold);
+                    draw_set_halign(fa_center); draw_set_valign(fa_middle);
+                    ui_text_outline(tp[0], tp[1] + (14 - bp * 26) * sc, "+" + string(f.amount) + " ATK", make_color_rgb(255, 140, 120));
+                    draw_set_alpha(1);
+                }
+                break;
+            }
+            case "heal": {
+                ui_glow(x0, y0, 95 * sc, col, 0.5 * fade);
+                for (var k = 0; k < 6; k++) {
+                    var rp = frac(p * 1.4 + k / 6);
+                    var px = x0 + sin(f.seed + k * 2.1) * 62 * sc, py = y0 + (60 - rp * 130) * sc, ps = 8 * sc;
+                    draw_set_alpha(sin(rp * pi) * fade);
+                    draw_set_color(col);
+                    draw_rectangle(px - ps, py - ps * 0.3, px + ps, py + ps * 0.3, false);
+                    draw_rectangle(px - ps * 0.3, py - ps, px + ps * 0.3, py + ps, false);
+                }
+                draw_set_alpha(1);
+                break;
+            }
+            case "syphon": {
+                // Sparks of energy pulled up from the base into the alien
+                for (var k = 0; k < 8; k++) {
+                    var rp = clamp(p * 1.7 - k * 0.07, 0, 1);
+                    if (rp <= 0 || rp >= 1) continue;
+                    var sx = lerp(960, x0, rp) + sin(rp * 6 + k) * 40, sy = lerp(combat ? 640 : 700, y0, rp);
+                    ui_glow(sx, sy, 26, col, 0.6);
+                    ui_draw_lightning(sx - 6, sy - 8, 14, true);
+                }
+                ui_glow(x0, y0, 90 * sc, col, 0.45 * fade * p);
+                break;
+            }
+            case "barrage": {
+                ui_glow(x0, y0, 95 * sc, col, 0.5 * fade);
+                for (var k = 0; k < array_length(f.towers); k++) {
+                    var tp = ui_ability_tower_pos(state, f.towers[k], combat);
+                    if (is_undefined(tp)) continue;
+                    var rr = (70 - 34 * min(1, p * 2)) * sc;
+                    draw_set_alpha(fade * (0.6 + 0.4 * sin(current_time * 0.02)));
+                    draw_set_color(col);
+                    draw_circle(tp[0], tp[1], rr, true); draw_circle(tp[0], tp[1], rr + 2, true);
+                    draw_line_width(tp[0] - rr - 14, tp[1], tp[0] - rr + 8, tp[1], 3);
+                    draw_line_width(tp[0] + rr - 8, tp[1], tp[0] + rr + 14, tp[1], 3);
+                    draw_set_alpha(1);
+                }
+                break;
+            }
+            case "hatch":
+            case "summon": {
+                // Eggs crack open / a portal opens, and every newcomer pops in with a ring
+                var egg = (f.kind == "hatch");
+                for (var k = 0; k < 10; k++) {
+                    var an = k * 36 + p * 90, d1 = (18 + p * 78) * sc;
+                    draw_set_alpha(fade * (1 - p));
+                    draw_set_color(egg ? make_color_rgb(235, 245, 220) : col);
+                    var ex = x0 + lengthdir_x(d1, an), ey = y0 + lengthdir_y(d1, an);
+                    if (egg) draw_triangle(ex - 7 * sc, ey + 5 * sc, ex + 7 * sc, ey + 5 * sc, ex, ey - 9 * sc, false);
+                    else draw_circle(ex, ey, 5 * sc, false);
+                }
+                draw_set_alpha(1);
+                ui_glow(x0, y0, 90 * sc, col, 0.45 * fade);
+                for (var k = 0; k < array_length(f.targets); k++) {
+                    var tp = ui_ability_pos(state, f.targets[k], combat);
+                    if (is_undefined(tp)) continue;
+                    var bp = clamp(p * 1.5 - 0.15 - k * 0.12, 0, 1);
+                    if (bp <= 0 || bp >= 1) continue;
+                    draw_set_alpha((1 - bp) * 0.6);
+                    draw_set_color(col);
+                    draw_line_width(x0, y0, lerp(x0, tp[0], min(1, bp * 2)), lerp(y0, tp[1], min(1, bp * 2)), 4);
+                    draw_set_alpha(1 - bp);
+                    draw_circle(tp[0], tp[1], (14 + bp * 80) * sc, true);
+                    draw_circle(tp[0], tp[1], (16 + bp * 80) * sc, true);
+                    draw_set_alpha(1);
+                    ui_glow(tp[0], tp[1], 85 * sc, col, 0.6 * (1 - bp));
+                    draw_set_alpha(clamp((1 - bp) * 2, 0, 1));
+                    draw_set_font(combat ? fnt_h3 : fnt_bold);
+                    draw_set_halign(fa_center); draw_set_valign(fa_middle);
+                    ui_text_outline(tp[0], tp[1] - 8 * sc, (f.amount > 0) ? ("NEW  +" + string(f.amount) + " HP") : "NEW", col);
+                    draw_set_alpha(1);
+                }
+                break;
+            }
+            case "emp":
+            case "sabotage": {
+                ui_glow(x0, y0, 110 * sc, col, 0.55 * fade);
+                for (var k = 0; k < 3; k++) {
+                    var rp = p * 1.6 - k * 0.16;
+                    if (rp <= 0 || rp >= 1) continue;
+                    draw_set_alpha(1 - rp);
+                    draw_set_color(col);
+                    draw_circle(x0, y0, (20 + rp * 110) * sc, true);
+                    draw_circle(x0, y0, (22 + rp * 110) * sc, true);
+                    draw_set_alpha(1);
+                }
+                for (var k = 0; k < array_length(f.towers); k++) {
+                    var tp = ui_ability_tower_pos(state, f.towers[k], combat);
+                    if (is_undefined(tp)) continue;
+                    ui_ability_bolt(x0, y0, tp[0], tp[1], col, clamp(p * 4, 0, 1), fade, f.seed);
+                    if (p > 0.22) {
+                        ui_glow(tp[0], tp[1], 130 * sc, col, 0.5 * fade);
+                        draw_set_alpha(fade);
+                        draw_set_font(combat ? fnt_h2 : fnt_bold);
+                        draw_set_halign(fa_center); draw_set_valign(fa_middle);
+                        ui_text_outline(tp[0], tp[1] + 20 * sc, (f.kind == "emp") ? "WEAPON DISABLED" : ("-" + string(f.amount) + " WEAPON HP"), col);
+                        draw_set_alpha(1);
+                    }
+                }
+                break;
+            }
+            case "acid":
+            case "smash": {
+                // Lands on the tower it hit
+                for (var k = 0; k < array_length(f.towers); k++) {
+                    var tp = ui_ability_tower_pos(state, f.towers[k], combat);
+                    if (is_undefined(tp)) continue;
+                    ui_glow(tp[0], tp[1], 120 * sc, col, 0.5 * fade);
+                    for (var d = 0; d < 9; d++) {
+                        var an = d * 40 + f.seed, dd = p * 110 * sc;
+                        draw_set_alpha(fade * (1 - p));
+                        draw_set_color(col);
+                        if (f.kind == "acid") draw_circle(tp[0] + lengthdir_x(dd, an), tp[1] + lengthdir_y(dd, an) + p * p * 70 * sc, (9 - p * 5) * sc, false);
+                        else draw_line_width(tp[0] + lengthdir_x(dd * 0.5, an), tp[1] + lengthdir_y(dd * 0.5, an), tp[0] + lengthdir_x(dd, an), tp[1] + lengthdir_y(dd, an), 5 * sc);
+                    }
+                    draw_set_alpha(fade);
+                    draw_set_font(combat ? fnt_h3 : fnt_bold);
+                    draw_set_halign(fa_center); draw_set_valign(fa_middle);
+                    ui_text_outline(tp[0], tp[1] + (30 - p * 24) * sc, f.label, col);
+                    draw_set_alpha(1);
+                }
+                break;
+            }
+            case "armor": {
+                // Hexagonal plate flashes over the card
+                var hr = (58 + p * 16) * sc;
+                draw_set_alpha(fade * (1 - p * 0.6));
+                draw_set_color(col);
+                for (var k = 0; k < 6; k++) {
+                    draw_line_width(x0 + lengthdir_x(hr, k * 60), y0 - 10 * sc + lengthdir_y(hr, k * 60), x0 + lengthdir_x(hr, k * 60 + 60), y0 - 10 * sc + lengthdir_y(hr, k * 60 + 60), 4);
+                }
+                draw_set_alpha(1);
+                ui_glow(x0, y0 - 10 * sc, 80 * sc, col, 0.35 * fade);
+                break;
+            }
+            case "thaw": {
+                for (var k = 0; k < 8; k++) {
+                    var an = k * 45 + 22, d0 = (22 + p * 30) * sc, d1 = (52 + p * 60) * sc;
+                    draw_set_alpha(fade * (1 - p));
+                    draw_set_color(col);
+                    draw_line_width(x0 + lengthdir_x(d0, an), y0 + lengthdir_y(d0, an), x0 + lengthdir_x(d1, an), y0 + lengthdir_y(d1, an), 5 * sc);
+                }
+                draw_set_alpha(1);
+                ui_glow(x0, y0, 90 * sc, col, 0.45 * fade);
+                break;
+            }
+            case "weak": {
+                ui_glow(x0, y0, 80 * sc, col, 0.35 * fade);
+                for (var k = 0; k < 3; k++) ui_ability_bolt(x0 - 44 * sc, y0 + (k - 1) * 34 * sc, x0 + 44 * sc, y0 + (k - 1) * 30 * sc, col, 1, fade * 0.7, f.seed + k * 7);
+                break;
+            }
+            case "taunt": {
+                var tr = (64 + sin(current_time * 0.014) * 8) * sc;
+                draw_set_alpha(fade);
+                draw_set_color(col);
+                draw_circle(x0, y0 - 14 * sc, tr, true); draw_circle(x0, y0 - 14 * sc, tr + 2, true);
+                for (var k = 0; k < 4; k++) draw_line_width(x0 + lengthdir_x(tr - 10, k * 90), y0 - 14 * sc + lengthdir_y(tr - 10, k * 90), x0 + lengthdir_x(tr + 14, k * 90), y0 - 14 * sc + lengthdir_y(tr + 14, k * 90), 4);
+                draw_set_alpha(1);
+                break;
+            }
+        }
+
+        // Label over the alien (tower effects carry their own)
+        if (f.label != "" && f.kind != "acid" && f.kind != "smash") {
+            draw_set_font(combat ? fnt_h3 : fnt_bold);
+            draw_set_halign(fa_center); draw_set_valign(fa_middle);
+            draw_set_alpha(fade);
+            var hw = string_width(f.label) * 0.5 + 8;
+            var pop = (p < 0.08) ? (1 + (0.08 - p) * 5) : 1;
+            var lx = clamp(x0, hw + 8, 1912 - hw);
+            var ly = y0 - (combat ? 118 : 70) - min(1, p * 4) * 8 * sc; // just above the card, clear of its name
+            draw_set_alpha(fade * 0.75);
+            draw_set_color(make_color_rgb(6, 9, 15));
+            draw_roundrect_ext(lx - hw, ly - 15, lx + hw, ly + 15, 8, 8, false);
+            draw_set_alpha(fade);
+            draw_set_color(col);
+            draw_roundrect_ext(lx - hw, ly - 15, lx + hw, ly + 15, 8, 8, true);
+            draw_text_transformed(lx, ly, f.label, pop, pop, 0);
+            draw_set_alpha(1);
+        }
+    }
+    draw_set_alpha(1);
+    draw_set_font(fnt_body);
+}
+
+/// @desc Draws an alien's attack value right-aligned, showing live boosts (Screamer) and penalties (Shocked)
+function ui_draw_alien_attack(state, al, rx, cy, active) {
+    var bonus = active ? game_alien_scream_bonus(state, al) : 0;
+    var shock = (active && al.tesla_weakened && al.damage > 0) ? -1 : 0;
+    var total = max(0, al.damage + bonus + shock);
+    var col = C_WEAPON;
+    if (al.frozen && active) { total = 0; col = C_ACCENT; }
+    else if (bonus + shock > 0) col = merge_color(make_color_rgb(255, 70, 70), make_color_rgb(255, 190, 90), 0.5 + 0.5 * sin(current_time * 0.008));
+    else if (shock < 0) col = make_color_rgb(150, 225, 235);
+    draw_set_halign(fa_right); draw_set_valign(fa_middle);
+    draw_set_color(col);
+    var txt = string(total) + " ATK";
+    draw_text(rx, cy, txt);
+    if (total != al.damage) {
+        var ax = rx - string_width(txt) - 10, dir = (total > al.damage) ? -1 : 1;
+        draw_triangle(ax - 6, cy - dir * 4, ax + 6, cy - dir * 4, ax, cy + dir * 6, false);
+    }
 }
