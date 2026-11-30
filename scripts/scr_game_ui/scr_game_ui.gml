@@ -1179,7 +1179,7 @@ function ui_draw_title_screen(state, mx, my) {
     draw_text(1890, 1030, "v2.1  -  LAN ports TCP 6510 / UDP 6511");
 
     // Credits (top right)
-    var credits = ["Ethan Farrell", "Owen Delgado", "Joshua Gallo"];
+    var credits = ["Ethan Farrell", "Owen McCracken", "Joshua Gallo"];
     var cr_a = clamp(intro, 0, 1);
     var cr_x1 = 1880, cr_y = 70;
     var cr_w = 300;
