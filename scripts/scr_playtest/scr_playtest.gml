@@ -191,7 +191,7 @@ function sim_bot_choose(st, p) {
     // 1. Already on an armed tower with hostiles at the walls: fire
     if (ti >= 0 && threats > 0) {
         var tw = st.towers[ti];
-        if (!is_undefined(tw.weapon) && tw.weapon.alive && tw.weapon.damage > 0 && tw.manual_cooldown <= 0 && pl.energy >= game_fire_cost(st, pl)) {
+        if (!is_undefined(tw.weapon) && tw.weapon.alive && tw.weapon.damage > 0 && tw.manual_cooldown <= 0 && pl.energy >= game_fire_cost(st, pl, tw.weapon)) {
             return { a: "manual_fire", args: { target: sim_pick_target(st) } };
         }
     }
@@ -336,7 +336,7 @@ function sim_bot_choose(st, p) {
             var tw4 = st.towers[t];
             if (!tw4.alive || is_undefined(tw4.weapon) || !tw4.weapon.alive || tw4.weapon.damage <= 0 || tw4.manual_cooldown > 0) continue;
             var pth = sim_path(st, pl.node, tw4.node_id);
-            if (pth[1] == 1 && pl.energy >= mc + game_fire_cost(st, pl) && sim_claim(st, "fire" + string(t), p)) return { a: "move", args: { node: pth[0] } };
+            if (pth[1] == 1 && pl.energy >= mc + game_fire_cost(st, pl, tw4.weapon) && sim_claim(st, "fire" + string(t), p)) return { a: "move", args: { node: pth[0] } };
         }
     }
 
@@ -370,7 +370,16 @@ function sim_bot_choose(st, p) {
 // COMBAT (instant resolution with the real damage functions)
 // -----------------------------------------------------------------------------
 function sim_resolve_combat(st) {
-    if (st.phase == "combat_weapons" && st.combat_subphase == "player_weapons") {
+    while (st.phase == "combat_weapons" && st.combat_subphase == "overcharge_pick") {
+        var bt = -1, bd = -1;
+        for (var t = 0; t < 4; t++) {
+            if (!game_overcharge_can_pick(st, t)) continue;
+            var gain = game_weapon_shots(st.towers[t].weapon) * ((st.towers[t].weapon.catalog_id == "tesla") ? array_length(st.active_zone) : 1);
+            if (gain > bd) { bd = gain; bt = t; }
+        }
+        if (bt < 0 || !game_overcharge_pick(st, bt)) st.combat_subphase = "player_weapons";
+    }
+if (st.phase == "combat_weapons" && st.combat_subphase == "player_weapons") {
         for (var t = 0; t < 4; t++) {
             if (st.tower_weapon_used[t]) continue;
             var w = st.towers[t].weapon;

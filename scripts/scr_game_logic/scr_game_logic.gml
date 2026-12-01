@@ -203,7 +203,9 @@ function game_init_state(num_players = 4, chosen_class_indices = undefined, chos
     state.dying_aliens = [];
     state.combat_arcs = [];
     state.ability_fx = [];   // alien ability indicators on screen
-    state.abil_pos = {};     // last drawn centre of each alien card on the board lanes
+    state.overcharge_left = 0;   // Overcharge Pylon picks still to make this combat
+state.combat_scroll_x = 0; state.combat_row = undefined; state.combat_card_pos = {};
+state.abil_pos = {};     // last drawn centre of each alien card on the board lanes
 state.lane_pos = {};
     state.pylon_rotation = 0;
     state.ui_click_action = undefined;
@@ -1074,14 +1076,17 @@ function game_player_craft_blueprint(state, player, bp_idx, target_tower_idx) {
         return false;
     }
     
-    // Check if tower already has an active weapon mounted
-    if (!is_undefined(tower.weapon) && tower.weapon.alive && tower.weapon.hp > 0) {
-        game_log(state, tower.name + " already has an active " + tower.weapon.name + "! Travel to " + tower.name + " to dismantle and destroy it first.");
+    var bp = state.blueprints[bp_idx];
+    var occupied = !is_undefined(tower.weapon) && tower.weapon.alive && tower.weapon.hp > 0;
+    // The same blueprint on the same weapon upgrades it; anything else has to be demolished first
+    var upgrading = occupied && game_weapon_can_upgrade(tower.weapon, bp);
+    if (occupied && !upgrading) {
+        if (tower.weapon.catalog_id == bp.catalog_id && (bp[$ "starter"] ?? false)) game_log(state, "The " + bp.name + " can't be upgraded.");
+        else if (tower.weapon.catalog_id == bp.catalog_id) game_log(state, tower.weapon.name + " on " + tower.name + " is already upgraded.");
+        else game_log(state, tower.name + " already has an active " + tower.weapon.name + "! Travel to " + tower.name + " to demolish it first.");
         return false;
     }
-    
-    var bp = state.blueprints[bp_idx];
-    
+
     // Check required resources in storage
     var reqs = variable_struct_get_names(bp.cost_res);
     for (var i = 0; i < array_length(reqs); i++) {
@@ -1099,6 +1104,16 @@ function game_player_craft_blueprint(state, player, bp_idx, target_tower_idx) {
         state.storage[$ r] -= bp.cost_res[$ r];
     }
     
+    if (upgrading) {
+        game_weapon_upgrade(tower.weapon);
+        array_delete(state.blueprints, bp_idx, 1);
+        game_log(state, player.name + " upgraded the weapon on " + tower.name + " to " + tower.weapon.name + " (" + string(tower.weapon.max_hp) + " HP" + ((tower.weapon.damage > 0) ? (", " + string(tower.weapon.damage) + " damage") : "") + ")!");
+        game_sfx(state, "forge");
+        game_trigger_player_action(state, player, "forge", "UPGRADED " + string_upper(tower.weapon.name), make_color_rgb(255, 214, 90));
+        game_check_player_energy_depleted(state, player);
+        return true;
+    }
+
     // Build and mount weapon
     var new_w = {
         catalog_id: bp.catalog_id,
@@ -1134,6 +1149,41 @@ function game_player_craft_blueprint(state, player, bp_idx, target_tower_idx) {
     return true;
 }
 
+/// @desc A mounted weapon can be upgraded once, with a second copy of its own blueprint.
+/// The starter weapon can't be: its blueprint is never used up, so upgrades would be almost free.
+function game_weapon_can_upgrade(w, bp) {
+    if (bp[$ "starter"] ?? false) return false;
+return !is_undefined(w) && w.alive && w.hp > 0 && w.catalog_id == bp.catalog_id && !(w[$ "upgraded"] ?? false);
+}
+
+/// @desc Upgrade: +50% max health (fully repaired) and double damage. Its refund covers both sets of materials.
+function game_weapon_upgrade(w) {
+    w.upgraded = true;
+    w.name += " II";
+    w.max_hp = ceil(w.max_hp * 1.5);
+    w.hp = w.max_hp;
+    w.damage *= 2;
+    w.splash_dmg = (w[$ "splash_dmg"] ?? 0) * 2;
+    var paid = {};
+    var keys = variable_struct_get_names(w.cost_res);
+    for (var k = 0; k < array_length(keys); k++) paid[$ keys[k]] = w.cost_res[$ keys[k]] * 2;
+    w.cost_res = paid;
+    if (w.catalog_id == "plasma_mortar") w.ability = "Deals " + string(w.damage) + " damage to its target and lobs 6 damage onto the aliens on either side.";
+    if (w.catalog_id == "gatling_gun") w.ability = string_replace(w.ability, "5 shots of 1 damage", "5 shots of 2 damage");
+}
+
+/// @desc What repairing a mounted weapon will use: { res, heal } (res is "" when storage has none of its materials).
+/// Common materials go first so Crystals and Power Gems aren't wasted on a patch-up.
+function game_weapon_repair_plan(state, player, w) {
+    var order = ["wood", "scrap", "stone", "metal", "crystals", "power_gem"];
+    var pick = "";
+    for (var i = 0; i < array_length(order); i++) {
+        if (variable_struct_exists(w.cost_res, order[i]) && state.storage[$ order[i]] >= 1) { pick = order[i]; break; }
+    }
+    var eng = (variable_struct_exists(player, "character") && player.character.id == "engineer") ? 1 : 0;
+    return { res: pick, heal: min(2 + eng, w.max_hp - w.hp) };
+}
+
 /// @desc Materials returned when a mounted weapon is demolished: 75% of its forge cost at full health, scaled by its health
 function game_demolish_refund(w) {
     var res = {};
@@ -1145,6 +1195,11 @@ function game_demolish_refund(w) {
         if (amt > 0) res[$ keys[k]] = amt;
     }
     return res;
+}
+
+function game_res_name(key) {
+    var names = { wood: "Wood", scrap: "Scrap", stone: "Stone", metal: "Metal", crystals: "Crystal", power_gem: "Power Gem", gold: "Gold" };
+    return names[$ key] ?? key;
 }
 
 /// @desc "2 Metal, 1 Scrap" style list of a resource struct
@@ -1302,7 +1357,7 @@ function game_player_repair_weapon(state, player, weapon_idx, method, res_choice
         state.storage[$ res_choice] -= 1;
         w.hp = min(w.max_hp, w.hp + 2 + rep_bonus);
         player.energy -= cost;
-        game_log(state, player.name + " repaired " + w.name + " (+" + string(2 + rep_bonus) + " HP).");
+        game_log(state, player.name + " repaired " + w.name + " with 1 " + game_res_name(res_choice) + " (+" + string(2 + rep_bonus) + " HP).");
         game_sfx(state, "repair");
         game_trigger_player_action(state, player, "repair", "+" + string(2 + rep_bonus) + " HP (" + w.name + ")", make_color_rgb(76, 175, 80));
         game_check_player_energy_depleted(state, player);
@@ -1417,7 +1472,7 @@ function game_player_manual_fire(state, player, targets) {
         game_log(state, tower.name + "'s " + w.name + " is cooling down (" + string(tower.manual_cooldown) + " day(s) remaining)!");
         return false;
     }
-    var cost = game_fire_cost(state, player);
+    var cost = game_fire_cost(state, player, w);
     if (player.energy < cost) {
         game_log(state, "Need " + string(cost) + " Energy to fire " + w.name + "!");
         return false;
@@ -1440,7 +1495,7 @@ function game_player_manual_fire(state, player, targets) {
     }
 
     player.energy -= cost;
-    w.bonus_damage = game_overcharge_bonus(state, cur_tower_idx);
+    w.bonus_damage = game_overcharge_bonus(state);
     if (w.catalog_id == "tesla") {
         for (var a = 0; a < array_length(state.active_zone); a++) {
             var tgt = state.active_zone[a];
@@ -1606,7 +1661,7 @@ function game_apply_weapon_damage(state, w, target_idx) {
         if (array_length(picks) < 2 && l1 >= 0) { var l2 = game_alien_neighbor(state, l1, -1); if (l2 >= 0) array_push(picks, l2); }
         if (array_length(picks) < 2 && r1 >= 0) { var r2 = game_alien_neighbor(state, r1, 1); if (r2 >= 0) array_push(picks, r2); }
         for (var s = 0; s < array_length(picks); s++) {
-            game_damage_alien(state, picks[s], 3, w, target_idx, "lob", make_color_rgb(210, 60, 255));
+            game_damage_alien(state, picks[s], 3 * ((w[$ "upgraded"] ?? false) ? 2 : 1), w, target_idx, "lob", make_color_rgb(210, 60, 255));
         }
     }
 
@@ -1631,14 +1686,16 @@ function game_damage_alien(state, idx, dmg, w, from_idx, arc_style, arc_col) {
     if (idx < 0 || idx >= array_length(state.active_zone) || dmg <= 0) return;
     var al = state.active_zone[idx];
     if (!al.alive) return;
+    if (al.vulnerable) dmg += 1; // Burning aliens take +1 from every hit, spread damage included
+    game_ability_fx_defense(state, al, dmg);
     if (al.catalog_id == "armorback") dmg = max(1, dmg - 1);
     if (al.catalog_id == "apex_predator") dmg = min(10, dmg);
     var a0 = game_combat_alien_anchor(state, from_idx);
     var a1 = game_combat_alien_anchor(state, idx);
-    game_fx(state, { k: "arc", x1: a0[0], y1: a0[1], x2: a1[0], y2: a1[1], c: arc_col, s: arc_style });
+    game_fx(state, { k: "arc", x1: a0[0], y1: a0[1], x2: a1[0], y2: a1[1], c: arc_col, s: arc_style, u1: (from_idx < array_length(state.active_zone)) ? state.active_zone[from_idx].uid : -1, u2: al.uid });
     al.hp -= dmg;
     game_fx(state, { k: "dmg", x: a1[0], y: a1[1] - 30, t: "-" + string(dmg), c: arc_col, uid: al.uid, big: false });
-    game_fx(state, { k: "impact", x: a1[0], y: a1[1], o: "player", s: w.catalog_id });
+    game_fx(state, { k: "impact", x: a1[0], y: a1[1], o: "player", s: w.catalog_id, uid: al.uid });
     game_log(state, w.name + " " + ((arc_style == "beam") ? "pierce" : "splash") + " dealt " + string(dmg) + " dmg to " + al.name + "! (HP: " + string(max(0, al.hp)) + "/" + string(al.max_hp) + ")");
     if (al.hp <= 0) game_alien_kill(state, idx, w, "");
 }
@@ -1851,27 +1908,8 @@ function game_start_weapons_attack_phase(state) {
         }
     }
     
-    // Overcharge Pylon buff (+3 damage up to pylon count)
-    var pylon_count = 0;
-    for (var i = 0; i < array_length(state.weapons); i++) {
-        if (state.weapons[i].alive && state.weapons[i].catalog_id == "overcharge_pylon") {
-            pylon_count += 2;
-        }
-    }
-    var buffed_count = 0;
-    for (var t = 0; t < 4; t++) {
-        var tw = state.towers[t];
-        if (tw.alive && !is_undefined(tw.weapon)) {
-            var w = tw.weapon;
-            w.bonus_damage = 0;
-            if (buffed_count < pylon_count && w.alive && w.damage > 0 && !w.disabled) {
-                w.bonus_damage = 3;
-                buffed_count++;
-                game_log(state, w.name + " on " + tw.name + " overcharged (+3 Damage)!");
-            }
-        }
-    }
-    
+    for (var t = 0; t < 4; t++) if (!is_undefined(state.towers[t].weapon)) state.towers[t].weapon.bonus_damage = 0;
+
     // Initialize 4 tower weapon slots
     state.tower_weapon_shots = [0, 0, 0, 0];
     state.tower_weapon_max_shots = [0, 0, 0, 0];
@@ -1916,6 +1954,14 @@ function game_start_weapons_attack_phase(state) {
     }
     
     game_ability_fx_kind(state, "scout", "taunt", "SHOOT ME FIRST", make_color_rgb(255, 190, 60), 20);
+    // Overcharge Pylons: nothing fires until the squad has picked which weapon each one boosts
+    state.overcharge_left = min(game_overcharge_pylons(state), ready_wep_count);
+    if (state.overcharge_left > 0) {
+        state.combat_subphase = "overcharge_pick";
+        state.combat_selected_tower = -1;
+        game_log(state, "Overcharge Pylon ready: pick the weapon that gets +3 damage this combat!");
+        return;
+    }
     game_log(state, "Tactical Combat Active: Click a mounted weapon below, then target an alien above to attack!");
 }
 
@@ -2331,6 +2377,9 @@ function game_advance_wave_phase(state) {
     // Flamethrower vulnerability only lasts for the turn it was applied
     for (var v = 0; v < array_length(state.active_zone); v++) state.active_zone[v].vulnerable = false;
 
+    // The Overcharge pick lasts one combat
+for (var ov = 0; ov < array_length(state.weapons); ov++) state.weapons[ov].bonus_damage = 0;
+
     // Everything that reaches the walls today, for the morning warning
     var arrivals = [];
     var walls_before = array_length(state.active_zone);
@@ -2517,7 +2566,7 @@ function game_pylon_summary(state, pylons) {
 // TOWER REBUILD / REINFORCE (Workshop)
 // =============================================================================
 function game_tower_rebuild_cost() { return { gold: 35, power_gem: 4, metal: 10 }; }
-function game_tower_reinforce_cost() { return { gold: 45, power_gem: 3, metal: 10 }; }
+function game_tower_reinforce_cost() { return { gold: 25, power_gem: 2, metal: 8 }; }
 
 function game_storage_has(state, cost) {
     var keys = variable_struct_get_names(cost);
@@ -2634,7 +2683,8 @@ function game_task_cost(player) {
     return (variable_struct_exists(player, "character") && player.character.id == "scout") ? 2 : 1;
 }
 
-function game_fire_cost(state, player) {
+/// @desc Energy to fire a weapon by hand. The Railgun costs twice as much as any other weapon
+function game_fire_cost(state, player, w = undefined) {
     var cost = 2;
     for (var i = 0; i < array_length(state.weapons); i++) {
         if (state.weapons[i].alive && state.weapons[i].catalog_id == "overcharge_pylon") { cost = 1; break; }
@@ -2643,6 +2693,7 @@ function game_fire_cost(state, player) {
         if (player.character.id == "gunner") cost = 1;
         else if (player.character.id == "scout") cost = 2;
     }
+    if (!is_undefined(w) && w.catalog_id == "railgun") cost *= 2;
     return cost;
 }
 
@@ -2657,11 +2708,7 @@ function game_player_repair_weapon_at_tower(state, player, tower_idx) {
     var wi = -1;
     for (var i = 0; i < array_length(state.weapons); i++) if (state.weapons[i] == w) { wi = i; break; }
     if (wi < 0) return false;
-    var rnames = variable_struct_get_names(w.cost_res);
-    var pick = "";
-    for (var r = 0; r < array_length(rnames); r++) {
-        if (state.storage[$ rnames[r]] >= 1) { pick = rnames[r]; break; }
-    }
+    var pick = game_weapon_repair_plan(state, player, w).res;
     if (pick == "") {
         game_log(state, "Need 1 of " + w.name + "'s blueprint materials in storage to repair it.");
         return false;
@@ -2695,6 +2742,12 @@ function game_sfx(state, name, vol = 1.0) {
     game_fx(state, { k: "sfx", n: name, v: vol });
 }
 
+/// @desc Where an alien's card is on THIS screen (every player can scroll the row differently), else the sent position
+function game_fx_pos(state, uid, x0, y0) {
+    if (is_undefined(uid) || uid < 0 || !state.is_online || state.is_host) return [x0, y0];
+    return state.combat_card_pos[$ string(uid)] ?? [x0, y0];
+}
+
 function game_fx_apply(state, fx) {
     switch (fx.k) {
         case "sfx":
@@ -2706,14 +2759,16 @@ function game_fx_apply(state, fx) {
             }
             break;
         case "impact":
-            game_spawn_combat_impact_effect(state, fx.x, fx.y, fx.o, fx.s);
+            var ip = game_fx_pos(state, fx[$ "uid"], fx.x, fx.y);
+            game_spawn_combat_impact_effect(state, ip[0], ip[1], fx.o, fx.s);
             break;
         case "shake":
             state.screen_shake = max(state.screen_shake, fx.v);
             break;
         case "dmg":
-            game_spawn_combat_text(state, fx.x, fx.y, fx.t, fx.c, fx[$ "big"] ?? false);
             var uid = fx[$ "uid"] ?? -1;
+            var dp = game_fx_pos(state, uid, fx.x, fx.y + 30);
+            game_spawn_combat_text(state, dp[0], dp[1] - 30, fx.t, fx.c, fx[$ "big"] ?? false);
             for (var a = 0; a < array_length(state.active_zone); a++) {
                 if (state.active_zone[a].uid == uid) state.active_zone[a].flash = 1.0;
             }
@@ -2736,7 +2791,8 @@ function game_fx_apply(state, fx) {
             array_push(state.ability_fx, { kind: fx.a, uid: fx.u, label: fx.t, col: fx.c, targets: fx.ts, towers: fx.tw, sound: fx.s, wait: fx.d, amount: fx.n, x: fx.x, y: fx.y, life: ab_life, max_life: ab_life, seed: irandom(9999) });
             break;
         case "arc":
-            array_push(state.combat_arcs, { x1: fx.x1, y1: fx.y1, x2: fx.x2, y2: fx.y2, c: fx.c, s: fx.s, life: 34, max_life: 34, seed: irandom(9999) });
+            var ar1 = game_fx_pos(state, fx[$ "u1"], fx.x1, fx.y1), ar2 = game_fx_pos(state, fx[$ "u2"], fx.x2, fx.y2);
+            array_push(state.combat_arcs, { x1: ar1[0], y1: ar1[1], x2: ar2[0], y2: ar2[1], c: fx.c, s: fx.s, life: 34, max_life: 34, seed: irandom(9999) });
             break;
     }
 }
@@ -2780,7 +2836,7 @@ function game_combat_update(state) {
         if (tgt_idx < 0 && pp.target_idx < array_length(state.active_zone)) tgt_idx = pp.target_idx;
 
         var anc = game_combat_alien_anchor(state, tgt_idx);
-        game_fx(state, { k: "impact", x: anc[0], y: anc[1], o: "player", s: pp.catalog_id });
+        game_fx(state, { k: "impact", x: anc[0], y: anc[1], o: "player", s: pp.catalog_id, uid: pp.target_uid });
         game_fx(state, { k: "shake", v: 5 });
         game_sfx(state, "hit", 0.8);
         if (tgt_idx >= 0) game_apply_weapon_damage(state, pp.weapon, tgt_idx);
@@ -2976,8 +3032,11 @@ function game_execute_action(state, p_idx, action, args) {
             break;
 
         // ---- Tactical combat (any operative may run the guns) ----
+        case "overcharge_pick":
+            if (combat_phase) ok = game_overcharge_pick(state, real(args[$ "tower"] ?? -1));
+            break;
         case "combat_select":
-            if (combat_phase) { game_combat_select_tower(state, real(args[$ "tower"] ?? -1)); ok = true; }
+            if (combat_phase && state.combat_subphase == "player_weapons") { game_combat_select_tower(state, real(args[$ "tower"] ?? -1)); ok = true; }
             break;
         case "combat_fire":
             if (state.phase == "combat_weapons" && state.combat_subphase == "player_weapons") {
@@ -3149,23 +3208,48 @@ function game_player_sell_cart(state, player, cart) {
     return true;
 }
 
-/// @desc Overcharge Pylon bonus a tower's weapon gets (same order as the night's defense: each Pylon buffs 2 guns, left to right)
-function game_overcharge_bonus(state, tower_idx) {
-    var pylon_count = 0;
+/// @desc Working Overcharge Pylons
+function game_overcharge_pylons(state) {
+    var n = 0;
     for (var i = 0; i < array_length(state.weapons); i++) {
-        if (state.weapons[i].alive && state.weapons[i].catalog_id == "overcharge_pylon") pylon_count += 2;
+        if (state.weapons[i].alive && state.weapons[i].catalog_id == "overcharge_pylon") n++;
     }
-    var buffed = 0;
-    for (var t = 0; t < 4; t++) {
-        var tw = state.towers[t];
-        if (!tw.alive || is_undefined(tw.weapon)) continue;
-        var w = tw.weapon;
-        if (w.alive && w.damage > 0 && !w.disabled && buffed < pylon_count) {
-            buffed++;
-            if (t == tower_idx) return 3;
-        }
+    return n;
+}
+
+/// @desc Bonus for a weapon fired by hand during the day: a working Pylon boosts every firing
+function game_overcharge_bonus(state) {
+    return (game_overcharge_pylons(state) > 0) ? 3 : 0;
+}
+
+/// @desc Can this tower be picked for the Overcharge boost right now?
+function game_overcharge_can_pick(state, t) {
+    if (state.combat_subphase != "overcharge_pick" || t < 0 || t > 3) return false;
+    var w = state.towers[t].weapon;
+    return state.towers[t].alive && !is_undefined(w) && w.alive && !state.tower_weapon_used[t] && w.damage > 0 && w.bonus_damage <= 0;
+}
+
+/// @desc The squad picks the weapon an Overcharge Pylon boosts this combat
+function game_overcharge_pick(state, t) {
+    if (!game_overcharge_can_pick(state, t)) {
+        if (state.combat_subphase == "overcharge_pick") game_log(state, "Pick a weapon that's ready to fire.");
+        return false;
     }
-    return 0;
+    var w = state.towers[t].weapon;
+    w.bonus_damage = 3;
+    state.overcharge_left -= 1;
+    game_log(state, w.name + " on " + state.towers[t].name + " overcharged (+3 Damage)!");
+    game_sfx(state, "emp", 0.7);
+    if (t < array_length(state.combat_tower_coords)) {
+        var oc = state.combat_tower_coords[t];
+        game_fx(state, { k: "dmg", x: oc[0], y: oc[1] + 110, t: "+3 DMG", c: make_color_rgb(255, 214, 60), uid: -1, big: true });
+    }
+    if (state.overcharge_left <= 0) {
+        state.combat_subphase = "player_weapons";
+        state.combat_selected_tower = t;
+    }
+    if (state.is_online) state.net_dirty = true;
+    return true;
 }
 
 /// @desc Manual fire during the day: opens the tactical attack screen for the tower weapon the operative stands on.
@@ -3192,7 +3276,7 @@ function game_player_start_volley(state, player) {
         game_log(state, tower.name + "'s " + w.name + " is cooling down (" + string(tower.manual_cooldown) + " day(s) remaining)!");
         return false;
     }
-    var cost = game_fire_cost(state, player);
+    var cost = game_fire_cost(state, player, w);
     if (player.energy < cost) {
         game_log(state, "Need " + string(cost) + " Energy to fire " + w.name + "!");
         return false;
@@ -3203,7 +3287,7 @@ function game_player_start_volley(state, player) {
         return false;
     }
 
-    w.bonus_damage = game_overcharge_bonus(state, ti);
+    w.bonus_damage = game_overcharge_bonus(state);
     var shots = game_weapon_shots(w);
 
     // Energy is paid per salvo, when its first shot is fired (see game_volley_pay)
@@ -3238,7 +3322,7 @@ function game_volley_pay(state, t) {
     if (v.paid) return true;
     var pl = state.players[v.player];
     var tower = state.towers[t];
-    var cost = game_fire_cost(state, pl);
+    var cost = game_fire_cost(state, pl, tower.weapon);
     if (pl.energy < cost) {
         game_log(state, "Need " + string(cost) + " Energy to fire " + tower.weapon.name + " again!");
         return false;
@@ -3247,7 +3331,8 @@ function game_volley_pay(state, t) {
     tower.manual_powers_this_turn += 1;
     v.paid = true;
     v.salvos += 1;
-    var cd = tower.manual_powers_this_turn;
+    tower.weapon.bonus_damage = game_overcharge_bonus(state); // every salvo is overcharged
+var cd = tower.manual_powers_this_turn;
     game_log(state, pl.name + " fired the " + tower.weapon.name + " at " + tower.name + " (" + string(cost) + " Energy) - cooldown after today: " + string(cd) + " day" + ((cd == 1) ? "" : "s") + ".");
     game_trigger_player_action(state, pl, "fire", "WEAPON FIRED!", make_color_rgb(255, 170, 0));
     return true;
@@ -3259,7 +3344,7 @@ function game_volley_salvo_done(state, t) {
     var pl = state.players[v.player];
     var w = state.towers[t].weapon;
     v.paid = false;
-    var can = !is_undefined(w) && w.alive && w.hp > 0 && pl.energy >= game_fire_cost(state, pl);
+    var can = !is_undefined(w) && w.alive && w.hp > 0 && pl.energy >= game_fire_cost(state, pl, w);
     state.tower_weapon_shots[t] = can ? state.tower_weapon_max_shots[t] : 0;
     state.tower_weapon_used[t] = !can;
     state.combat_selected_tower = can ? t : -1;
@@ -3279,6 +3364,7 @@ function game_volley_end(state) {
     var v = state[$ "volley"];
     if (is_undefined(v)) return;
     var pl = state.players[clamp(v.player, 0, state.num_players - 1)];
+    if (!is_undefined(state.towers[v.tower].weapon)) state.towers[v.tower].weapon.bonus_damage = 0;
     state.volley = undefined;
     state.volley_end_timer = 0;
     state.phase = "player_actions";
@@ -3323,6 +3409,15 @@ function game_ability_fx_kind(state, catalog_id, kind, label, col, wait = 0) {
 function game_ability_fx_defense(state, al, raw) {
     if (al.catalog_id == "armorback" && raw > 1) game_ability_fx(state, al, "armor", "ARMOR -1", make_color_rgb(190, 205, 225), [], [], "shield");
     if (al.catalog_id == "apex_predator" && raw > 10) game_ability_fx(state, al, "armor", "CAPPED AT 10", make_color_rgb(255, 120, 200), [], [], "shield");
+}
+
+/// @desc Damage one hit of a weapon will really do to an alien (Burning, armour and the Apex cap included)
+function game_predict_damage(w, al) {
+    var d = w.damage + w.bonus_damage;
+    if (al.vulnerable) d += 1;
+    if (al.catalog_id == "armorback") d = max(1, d - 1);
+    if (al.catalog_id == "apex_predator") d = min(10, d);
+    return d;
 }
 
 /// @desc How many living Screamers boost this alien's attack

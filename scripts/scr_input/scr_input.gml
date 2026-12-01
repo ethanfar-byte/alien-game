@@ -373,7 +373,29 @@ function input_key(k) {
     return keyboard_check_pressed(k);
 }
 
+/// @desc Scrolls the alien row on the attack screen (wheel, arrow keys, dragging the bar). True when it used the mouse
+function input_combat_scroll(state, mx, my, clicked) {
+    var R = state.combat_row;
+    if (is_undefined(R)) { state.combat_row_drag = false; return false; }
+    var at = autotest_active();
+    var wheel = (mouse_wheel_down() ? 1 : 0) - (mouse_wheel_up() ? 1 : 0);
+    if (at && (global.at[$ "wheel"] ?? 0) != 0) { wheel = global.at.wheel; global.at.wheel = 0; }
+    if (wheel != 0 && ui_point_in_rect(mx, my, R.x, R.y1, R.w, R.bar_y + 16 - R.y1)) state.combat_scroll_x = clamp(state.combat_scroll_x + wheel * R.step, 0, R.max);
+    if (input_key(vk_left)) state.combat_scroll_x = max(0, state.combat_scroll_x - R.step);
+    if (input_key(vk_right)) state.combat_scroll_x = min(R.max, state.combat_scroll_x + R.step);
+    if (clicked && ui_point_in_rect(mx, my, R.x, R.bar_y - 6, R.w, 22)) state.combat_row_drag = true;
+    if (state[$ "combat_row_drag"] ?? false) {
+        if (mouse_check_button(mb_left) || (at && (global.at[$ "hold"] ?? false))) {
+            state.combat_scroll_x = clamp((mx - R.x - R.thumb_w * 0.5) / max(1, R.w - R.thumb_w), 0, 1) * R.max;
+            return true;
+        }
+        state.combat_row_drag = false;
+    }
+    return false;
+}
+
 function input_combat(state, mx, my, clicked, esc) {
+    if (input_combat_scroll(state, mx, my, clicked)) return;
     var volley = !is_undefined(state[$ "volley"]);
     if (volley && (esc || input_key(vk_space))) { game_do(state, "combat_skip", {}); return; } // leave the gun
     if (esc) { state.modal = { type: "pause" }; game_play_sfx("click"); return; }
@@ -383,6 +405,12 @@ function input_combat(state, mx, my, clicked, esc) {
     if (state.combat_subphase == "combat_concluded") {
         if ((clicked && state.combat_conclude_btn_hover) || keyboard_check_pressed(vk_space) || keyboard_check_pressed(vk_enter)) {
             game_do(state, "combat_conclude", {});
+        }
+        return;
+    }
+    if (state.combat_subphase == "overcharge_pick") {
+        for (var k = 0; k < 4; k++) {
+            if (input_key(ord(string(k + 1))) || (clicked && state.combat_tower_hover[k])) { game_do(state, "overcharge_pick", { tower: k }); return; }
         }
         return;
     }
@@ -719,7 +747,7 @@ function input_game(state, mx, my, clicked) {
     if (state.active_alien_hover >= 0) {
         var ti = game_player_tower_idx(pl);
         var tw = (ti >= 0) ? state.towers[ti] : undefined;
-        var can_pilot = !standing_by && !is_undefined(tw) && !is_undefined(tw.weapon) && tw.weapon.alive && tw.weapon.damage > 0 && tw.manual_cooldown <= 0 && pl.energy >= game_fire_cost(state, pl);
+        var can_pilot = !standing_by && !is_undefined(tw) && !is_undefined(tw.weapon) && tw.weapon.alive && tw.weapon.damage > 0 && tw.manual_cooldown <= 0 && pl.energy >= game_fire_cost(state, pl, tw.weapon);
         if (can_pilot) { input_quick_fire(state, pl); return; } // opens the attack screen
     }
     if (!is_undefined(state.alien_inspect_hover)) {

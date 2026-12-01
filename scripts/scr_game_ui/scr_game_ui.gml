@@ -315,7 +315,7 @@ function ui_draw_modal_body(state, mx, my) {
                 var v_tw = state.towers[vol_ui.tower];
                 var v_name = is_undefined(v_tw.weapon) ? "weapon" : v_tw.weapon.name;
                 var v_cd = v_tw.manual_powers_this_turn;
-                var v_cost = game_fire_cost(state, v_pl);
+                var v_cost = game_fire_cost(state, v_pl, v_tw.weapon);
                 var v_shots = state.tower_weapon_shots[vol_ui.tower];
                 prompt_col = make_color_rgb(100, 230, 255);
                 if (state.is_online && game_local_player_idx(state) != vol_ui.player) {
@@ -338,6 +338,9 @@ function ui_draw_modal_body(state, mx, my) {
                 prompt_str = "SELECT WEAPON: Click a mounted weapon below, then target an alien above to attack!";
                 prompt_col = make_color_rgb(255, 230, 140);
             }
+        } else if (state.combat_subphase == "overcharge_pick") {
+            prompt_str = "OVERCHARGE PYLON: pick the weapon that gets +3 damage this combat" + ((state.overcharge_left > 1) ? (" (" + string(state.overcharge_left) + " picks left)") : "") + " - click it below or press 1-4.";
+            prompt_col = make_color_rgb(255, 214, 60);
         } else if (state.combat_subphase == "alien_attacks") {
             prompt_str = "ALIEN RETALIATION: Swarm hostiles are shooting projectiles at base fortifications!";
             prompt_col = make_color_rgb(255, 120, 120);
@@ -421,53 +424,132 @@ function ui_draw_modal_body(state, mx, my) {
         var card_w = 186;
         var card_h = 220;
         var card_gap = 14;
-        if (num_disp > 0) {
-            if (num_disp * (card_w + card_gap) - card_gap > max_act_w) {
-                card_gap = clamp(floor((max_act_w - num_disp * 130) / max(1, num_disp - 1)), 6, 12);
-                card_w = clamp(floor((max_act_w - (num_disp - 1) * card_gap) / num_disp), 120, 186);
-            }
+        if (num_disp * (card_w + card_gap) - card_gap > max_act_w) {
+            // Cards shrink a little first; past that the row scrolls instead of running off the window
+            card_gap = 10;
+            card_w = clamp(floor((max_act_w - (num_disp - 1) * card_gap) / num_disp), 150, 186);
         }
         var cards_total_w = (num_disp > 0) ? (num_disp * (card_w + card_gap) - card_gap) : 0;
-        var card_start_x = mx0 + (mw - cards_total_w) * 0.5;
         var card_y = act_zone_y + 24;
-        
+        var view_x = mx0 + 30;
+        var row_max = max(0, cards_total_w - max_act_w);
+        var row_scrolls = (row_max > 0);
+        var card_start_x = row_scrolls ? view_x : (mx0 + (mw - cards_total_w) * 0.5);
+
         state.combat_alien_coords = [];
         var has_scout_alive = game_has_active_scout(state);
-        
+
+        // Bring whoever matters into view: the Scout that must be shot when a phase starts, then each attacker in turn
+        if (row_scrolls && !(state[$ "combat_row_drag"] ?? false)) {
+            var focus_uid = -1;
+            var focus_key = string(state.round_number) + state.combat_subphase;
+            if (state.combat_subphase == "alien_attacks") {
+                var at_i = state.alien_attack_idx - 1;
+                focus_key += string(at_i);
+                if (at_i >= 0 && at_i < num_act) focus_uid = state.active_zone[at_i].uid;
+            } else if (has_scout_alive) {
+                for (var a = 0; a < num_act; a++) if (state.active_zone[a].catalog_id == "scout") { focus_uid = state.active_zone[a].uid; break; }
+            }
+            if ((state[$ "combat_focus_key"] ?? "") != focus_key) {
+                state.combat_focus_key = focus_key;
+                for (var oi = 0; oi < num_disp; oi++) {
+                    if (combat_order[oi] == focus_uid) state.combat_scroll_x = oi * (card_w + card_gap) + card_w * 0.5 - max_act_w * 0.5;
+                }
+            }
+        }
+        state.combat_scroll_x = clamp(state.combat_scroll_x, 0, row_max);
+        var row_scroll = row_scrolls ? clamp(ui_anim("combat_scroll", state.combat_scroll_x, 0.25), 0, row_max) : 0;
+
         if (num_disp == 0) {
+            state.combat_row = undefined;
             ui_box(mx0 + 30, card_y, mx0 + mw - 30, card_y + 80, make_color_rgb(18, 24, 34), make_color_rgb(46, 60, 80), 8);
             draw_set_halign(fa_center); draw_set_valign(fa_middle);
             draw_set_color(make_color_rgb(120, 230, 150));
-            draw_text(mx0 + mw * 0.5, card_y + 40, "★ ALL ACTIVE THREATS NEUTRALIZED -- SECTOR PERIMETER CLEAR ★");
+            draw_text(mx0 + mw * 0.5, card_y + 40, "ALL ACTIVE THREATS NEUTRALIZED  -  SECTOR PERIMETER CLEAR");
         } else {
+            // When the row scrolls it is drawn on its own surface, so cards are cut off at the window's edge
+            var off_x = 0, off_y = 0, world_m = undefined;
+            if (row_scrolls) {
+                off_x = view_x - 6;
+                off_y = card_y - 18;
+                var rs_w = max_act_w + 12, rs_h = card_h + 34;
+                var rs = state[$ "combat_row_surf"];
+                if (is_undefined(rs) || !surface_exists(rs) || surface_get_width(rs) != rs_w || surface_get_height(rs) != rs_h) {
+                    if (!is_undefined(rs) && surface_exists(rs)) surface_free(rs);
+                    state.combat_row_surf = surface_create(rs_w, rs_h);
+                }
+                world_m = matrix_get(matrix_world);
+                surface_set_target(state.combat_row_surf);
+                matrix_set(matrix_world, matrix_build_identity());
+                draw_clear_alpha(c_black, 0);
+            }
+            var in_row = !row_scrolls || (mx >= view_x && mx <= view_x + max_act_w);
+            var hidden_l = 0, hidden_r = 0, hidden_scout_l = false, hidden_scout_r = false;
             var c_idx_of = {};
             for (var a = 0; a < num_act; a++) c_idx_of[$ string(state.active_zone[a].uid)] = a;
             for (var oi = 0; oi < num_disp; oi++) {
                 var uid_c = string(combat_order[oi]);
-                var ac_x = ui_anim("cax" + uid_c, card_start_x + oi * (card_w + card_gap), 0.16);
+                var ac_x = ui_anim("cax" + uid_c, card_start_x + oi * (card_w + card_gap), 0.16) - row_scroll;
+                var mid_x = ac_x + card_w * 0.5;
+                // Effects and shots aimed at a hidden card go to the edge it is hidden behind
+                var fx_x = row_scrolls ? clamp(mid_x, view_x + 20, view_x + max_act_w - 20) : mid_x;
+                state.combat_card_pos[$ uid_c] = [fx_x, card_y + card_h - 110];
+                var on_screen = !row_scrolls || (ac_x + card_w > view_x - 6 && ac_x < view_x + max_act_w + 6);
                 if (!variable_struct_exists(c_idx_of, uid_c)) {
-                    ui_draw_dead_card(ac_x, card_y, card_w, card_h, ui_find_dying(state, combat_order[oi]));
+                    if (on_screen) ui_draw_dead_card(ac_x - off_x, card_y - off_y, card_w, card_h, ui_find_dying(state, combat_order[oi]));
                     continue;
                 }
                 var a = c_idx_of[$ uid_c];
                 var al = state.active_zone[a];
-                state.combat_alien_coords[a] = [ac_x + card_w * 0.5, card_y + card_h];
-                
-                var is_al_hov = ui_point_in_rect(mx, my, ac_x, card_y, card_w, card_h);
-                if (is_al_hov) state.combat_alien_hover = a;
-
+                state.combat_alien_coords[a] = [fx_x, card_y + card_h];
                 var is_scout = (al.catalog_id == "scout");
+                if (row_scrolls && mid_x < view_x) { hidden_l++; if (is_scout) hidden_scout_l = true; }
+                if (row_scrolls && mid_x > view_x + max_act_w) { hidden_r++; if (is_scout) hidden_scout_r = true; }
+                if (!on_screen) continue;
+
+                var is_al_hov = in_row && ui_point_in_rect(mx, my, ac_x, card_y, card_w, card_h) && !(state[$ "combat_row_drag"] ?? false);
+                if (is_al_hov) state.combat_alien_hover = a;
                 var is_target_locked = (has_scout_alive && !is_scout);
                 if (is_al_hov) state.hover_tooltip = ui_combat_alien_tip(state, al, is_target_locked);
-                
-                ui_draw_combat_alien_card(state, ac_x, card_y, card_w, card_h, al, a, is_al_hov, is_target_locked, is_scout);
+
+                ui_draw_combat_alien_card(state, ac_x - off_x, card_y - off_y, card_w, card_h, al, a, is_al_hov, is_target_locked, is_scout);
             }
+            if (row_scrolls) {
+                surface_reset_target();
+                matrix_set(matrix_world, world_m);
+                draw_surface(state.combat_row_surf, off_x, off_y);
+                // Scroll bar
+                var bar_y = card_y + card_h + 8;
+                var thumb_w = max(70, max_act_w * max_act_w / cards_total_w);
+                var thumb_x = view_x + (row_scroll / row_max) * (max_act_w - thumb_w);
+                var bar_hot = (state[$ "combat_row_drag"] ?? false) || ui_point_in_rect(mx, my, view_x, bar_y - 6, max_act_w, 22);
+                draw_set_color(C_BG1);
+                draw_roundrect_ext(view_x, bar_y, view_x + max_act_w, bar_y + 9, 5, 5, false);
+                draw_set_color(bar_hot ? C_ACCENT : C_LINE_HI);
+                draw_roundrect_ext(thumb_x, bar_y, thumb_x + thumb_w, bar_y + 9, 5, 5, false);
+                state.combat_row = { x: view_x, w: max_act_w, y1: card_y - 10, bar_y: bar_y, thumb_w: thumb_w, max: row_max, step: card_w + card_gap };
+                // How many are hidden on each side
+                draw_set_font(fnt_bold);
+                for (var sd = 0; sd < 2; sd++) {
+                    var hid = (sd == 0) ? hidden_l : hidden_r;
+                    if (hid == 0) continue;
+                    var hcol = ((sd == 0) ? hidden_scout_l : hidden_scout_r) ? C_AMBER : C_ACCENT;
+                    var hx = (sd == 0) ? (view_x + 4) : (view_x + max_act_w - 58), hy = card_y + card_h * 0.5;
+                    ui_box(hx, hy - 17, hx + 54, hy + 17, make_color_rgb(8, 12, 20), hcol, 8);
+                    draw_set_color(hcol);
+                    if (sd == 0) draw_triangle(hx + 18, hy - 8, hx + 18, hy + 8, hx + 8, hy, false);
+                    else draw_triangle(hx + 36, hy - 8, hx + 36, hy + 8, hx + 46, hy, false);
+                    draw_set_halign(fa_center); draw_set_valign(fa_middle);
+                    draw_text(hx + ((sd == 0) ? 36 : 18), hy, string(hid));
+                }
+                draw_set_font(fnt_body);
+            } else state.combat_row = undefined;
         }
-        
+
         // -------------------------------------------------------------
         // 3. MIDDLE ENGAGEMENT ZONE: TARGETING RETICLES, PROJECTILES & IMPACTS
         // -------------------------------------------------------------
-        var mid_y0 = card_y + card_h + 10;
+        var mid_y0 = card_y + card_h + (row_scrolls ? 24 : 10);
         ui_draw_combat_battlefield(state, mx0, mw, mid_y0, tw_sec_y - 8);
         
         // Targeting line from active selected tower to hovered alien
@@ -488,7 +570,7 @@ function ui_draw_modal_body(state, mx, my) {
                 // Damage projection tag
                 if (can_tgt && !is_undefined(state.towers[st_idx].weapon)) {
                     var w = state.towers[st_idx].weapon;
-                    var dmg_proj = w.damage + w.bonus_damage;
+                    var dmg_proj = game_predict_damage(w, state.active_zone[al_idx]);
                     var tag_x = (p_start[0] + p_end[0]) * 0.5;
                     var tag_y = (p_start[1] + p_end[1]) * 0.5;
                     ui_box(tag_x - 45, tag_y - 14, tag_x + 45, tag_y + 14, c_black, C_AMBER, 4);
@@ -1176,7 +1258,7 @@ function ui_draw_title_screen(state, mx, my) {
     draw_set_color(C_FAINT);
     draw_text(kx, 1030, "Fullscreen");
     draw_set_halign(fa_right);
-    draw_text(1890, 1030, "v2.1  -  LAN ports TCP 6510 / UDP 6511");
+    draw_text(1890, 1030, "V2.2  -  LAN ports TCP 6510 / UDP 6511");
 
     // Credits (top right)
     var credits = ["Ethan Farrell", "Owen McCracken", "Joshua Gallo"];

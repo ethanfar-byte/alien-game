@@ -381,13 +381,25 @@ function ui_draw_workshop(state, mx, my, mx0, my0, mw, mh) {
             for (var t = 0; t < 4; t++) {
                 var tw = state.towers[t];
                 var occupied = !is_undefined(tw.weapon) && tw.weapon.alive && tw.weapon.hp > 0;
-                var ok = can_act && mats_ok && tw.alive && !occupied;
+                var same = occupied && tw.weapon.catalog_id == bp.catalog_id;
+                var upg = same && game_weapon_can_upgrade(tw.weapon, bp);
+                var ok = can_act && mats_ok && tw.alive && (!occupied || upg);
                 var lbl = "Tower " + string(t + 1);
                 if (!tw.alive) lbl = "T" + string(t + 1) + " lost";
+                else if (upg) lbl = "Upgrade T" + string(t + 1);
+                else if (same) lbl = "T" + string(t + 1) + (is_starter ? " full" : " maxed");
                 else if (occupied) lbl = "T" + string(t + 1) + " full";
-                var why = !tw.alive ? ("Tower " + string(t + 1) + " is destroyed.") : (occupied ? ("Tower " + string(t + 1) + " already has a " + tw.weapon.name + " - demolish it there first (you get materials back).") : (!mats_ok ? "Missing materials in storage." : gate));
-                ui_action_button(state, 10 + t * (mbw + 8), by + card_h - 56, mbw, 44, lbl, ok, is_starter ? "amber" : "primary", "", "craft_bp", { bp: b, tower: t },
-                    "Forge the " + bp.name + " onto Tower " + string(t + 1) + " (" + string(cost_e) + " energy)." + (is_starter ? " You keep this blueprint." : ""), why, lmx, lmy);
+                var tip = "Forge the " + bp.name + " onto Tower " + string(t + 1) + " (" + string(cost_e) + " energy).";
+                var why = !tw.alive ? ("Tower " + string(t + 1) + " is destroyed.") : ((same && !upg) ? (is_starter ? ("Tower " + string(t + 1) + " already has a " + tw.weapon.name + ". The starter weapon can't be upgraded.") : ("The " + tw.weapon.name + " on Tower " + string(t + 1) + " is already upgraded.")) : ((occupied && !upg) ? ("Tower " + string(t + 1) + " already has a " + tw.weapon.name + " - demolish it there first (you get materials back).") : (!mats_ok ? "Missing materials in storage." : gate)));
+                if (upg) {
+                    var uw = tw.weapon;
+                    tip = "Upgrade the " + uw.name + " on Tower " + string(t + 1) + " (" + string(cost_e) + " energy)\nHealth " + string(uw.max_hp) + " -> " + string(ceil(uw.max_hp * 1.5)) + ", fully repaired"
+                        + ((uw.damage > 0) ? ("\nDamage " + string(uw.damage) + " -> " + string(uw.damage * 2)) : "\nSupport weapon: only its health goes up")
+                        + "\nUses: " + game_res_list_string(bp.cost_res);
+                    why = tip + "\n" + why;
+                }
+                ui_action_button(state, 10 + t * (mbw + 8), by + card_h - 56, mbw, 44, lbl, ok, (is_starter || upg) ? "amber" : "primary", "", "craft_bp", { bp: b, tower: t },
+                    tip + (is_starter ? " You keep this blueprint." : ""), why, lmx, lmy);
             }
         }
         surface_reset_target();
@@ -463,7 +475,7 @@ function ui_draw_workshop(state, mx, my, mx0, my0, mw, mh) {
         var r3_have = state.storage.metal >= 1 || (state.storage.scrap >= 1 && state.storage.stone >= 1);
         var r3_ok = can_act && !full && r3_have;
         ui_action_button(state, rx + 16 + bw + 8, by, bw, 34, "+" + string(3 + eng) + " HP", r3_ok, "default", "", "repair_tower", { tower: t, method: "metal_or_scrap_stone" },
-            "Fortify Tower " + string(t + 1) + " with 1 Metal (or 1 Scrap + 1 Stone).", full ? "Already at full integrity." : (!r3_have ? "Needs 1 Metal, or 1 Scrap + 1 Stone." : gate), mx, my);
+            "Fortify Tower " + string(t + 1) + " with " + ((state.storage.metal >= 1) ? "1 Metal." : "1 Scrap + 1 Stone (no Metal in storage)."), full ? "Already at full integrity." : (!r3_have ? "Needs 1 Metal, or 1 Scrap + 1 Stone." : gate), mx, my);
         var rf_ok = can_act && game_storage_has(state, rf_cost);
         ui_action_button(state, rx + 16 + 2 * (bw + 8), by, bw, 34, "+5 Max HP", rf_ok, "primary", "", "reinforce_tower", { tower: t },
             "Reinforce Tower " + string(t + 1) + ": +5 max integrity for " + game_cost_string(rf_cost) + ".",
@@ -479,16 +491,25 @@ function ui_draw_workshop(state, mx, my, mx0, my0, mw, mh) {
             ui_icon_weapon(rx + 26, wy, w.catalog_id, 18, C_WEAPON);
             draw_set_font(fnt_small); draw_set_halign(fa_left); draw_set_valign(fa_middle);
             draw_set_color(C_TEXT);
-            draw_text(rx + 42, wy, w.name);
+            if (w[$ "upgraded"] ?? false) draw_set_color(make_color_rgb(255, 214, 60));
+            draw_text(rx + 42, wy, ui_fit_text(w.name, 142));
             ui_bar(rx + 190, wy - 3, 120, 7, w.hp / max(1, w.max_hp), C_WEAPON);
             draw_set_color(C_WEAPON);
             draw_text(rx + 318, wy, string(w.hp) + "/" + string(w.max_hp));
             var wfull = w.hp >= w.max_hp;
-            var has_mat = false;
-            var rn = variable_struct_get_names(w.cost_res);
-            for (var q = 0; q < array_length(rn); q++) if (state.storage[$ rn[q]] >= 1) has_mat = true;
+            // Say exactly what the repair will use
+            var plan = game_weapon_repair_plan(state, pl, w);
+            var has_mat = (plan.res != "");
+            var mat_list = "";
+            var mat_order = ["wood", "scrap", "stone", "metal", "crystals", "power_gem"];
+            for (var q = 0; q < 6; q++) {
+                if (!variable_struct_exists(w.cost_res, mat_order[q])) continue;
+                mat_list += ((mat_list == "") ? "" : " or ") + "1 " + game_res_name(mat_order[q]);
+            }
+            var rep_use = has_mat ? ("Uses 1 " + game_res_name(plan.res) + " (you have " + string(state.storage[$ plan.res]) + ") and " + string(cost_e) + " energy") : ("Uses " + mat_list);
             ui_action_button(state, rx + rw - 150, wy - 14, 136, 28, "Repair +" + string(2 + eng), can_act && !wfull && has_mat, "default", "", "repair_weapon", { tower: t },
-                "Repair the " + w.name + " using 1 of its blueprint materials.", wfull ? "Weapon is at full health." : (!has_mat ? "Needs 1 of its blueprint materials in storage." : gate), mx, my);
+                "Repair the " + w.name + "  +" + string(plan.heal) + " HP\n" + rep_use,
+                "Repair the " + w.name + "\n" + (wfull ? "Weapon is at full health." : (rep_use + "\n" + (!has_mat ? "None of these in storage." : gate))), mx, my);
         }
     }
     draw_set_font(fnt_body);

@@ -217,7 +217,25 @@ function autotest_scenario_ui_tour() {
         autotest_mouse(1500, 650);
     }));
     array_push(s, shot("08_workshop", 25));
-    array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); st.towers[2].alive = true; st.towers[2].hp = 10; st.modal = { type: "settings" }; }));
+    array_push(s, autotest_step(2, function(st) {
+        var cat = game_get_weapon_catalog(), it = undefined;
+        for (var c = 0; c < array_length(cat); c++) if (cat[c].id == "turret") it = cat[c];
+        st.blueprints[1] = { catalog_id: it.id, name: it.name, hp: it.hp, damage: it.damage, cost_res: it.cost_res, ability: it.ability, target_count: it.target_count, splash_count: 0, splash_dmg: 0 };
+        st.towers[0].weapon = { catalog_id: it.id, name: it.name, hp: 4, max_hp: it.hp, damage: it.damage, bonus_damage: 0, ability: it.ability, target_count: it.target_count, splash_count: 0, splash_dmg: 0, cooldown: 0, cost_res: it.cost_res, power_gem_used: false, disabled: false, stationed_tower: 0, alive: true };
+        array_push(st.weapons, st.towers[0].weapon);
+        autotest_mouse(1476, 500);
+    }));
+    array_push(s, shot("08b_repair_hover", 20));
+    array_push(s, autotest_step(2, function(st) {
+        autotest_check(string_pos("Uses 1", st.tip_last) > 0, "repair tooltip says what it uses");
+        autotest_mouse(450, 640);
+    }));
+    array_push(s, shot("08c_upgrade_hover", 20));
+    array_push(s, autotest_step(2, function(st) {
+        autotest_check(string_pos("Upgrade the", st.tip_last) > 0 && string_pos("Damage", st.tip_last) > 0, "upgrade tooltip shows the new stats");
+        st.towers[0].weapon = undefined; st.weapons = [];
+    }));
+array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); st.towers[2].alive = true; st.towers[2].hp = 10; st.modal = { type: "settings" }; }));
     array_push(s, shot("09_settings"));
     array_push(s, autotest_step(2, function(st) { st.modal = { type: "pause" }; }));
     array_push(s, shot("10_pause"));
@@ -351,6 +369,61 @@ array_push(s, autotest_step(2, function(st) { autotest_mouse(-1000, -1000); game
         game_begin_defense(st); st.turn_popup_timer = 0;
     }));
     array_push(s, shot("32_emp_taunt", 50));
+    // Crowded row: cards are cut off at the window and the row scrolls
+    array_push(s, autotest_step(2, function(st) {
+        st.modal = undefined; st.phase = "player_actions"; st.active_zone = []; st.ability_fx = []; st.dying_aliens = []; st.weapons = [];
+        var cat = game_get_weapon_catalog(), ids = ["turret", "cannon", "overcharge_pylon", "tesla"];
+        for (var t = 0; t < 4; t++) {
+            st.towers[t].alive = true; st.towers[t].hp = 10; st.towers[t].max_hp = 10;
+            for (var c = 0; c < array_length(cat); c++) if (cat[c].id == ids[t]) {
+                var it = cat[c];
+                st.towers[t].weapon = { catalog_id: it.id, name: it.name, hp: it.hp, max_hp: it.hp, damage: it.damage, bonus_damage: 0, ability: it.ability, target_count: it.target_count, splash_count: 0, splash_dmg: 0, cooldown: 0, cost_res: it.cost_res, power_gem_used: false, disabled: false, stationed_tower: t, alive: true };
+                array_push(st.weapons, st.towers[t].weapon);
+            }
+        }
+        game_weapon_upgrade(st.towers[0].weapon);
+        var sp = ["drone", "leech", "armorback", "goliath", "drooper", "screamer", "hatcher"];
+        for (var i = 0; i < 19; i++) game_spawn_alien(st, sp[i mod 7], "active");
+        game_begin_defense(st); st.turn_popup_timer = 0;
+        autotest_mouse(345, 830);
+    }));
+    array_push(s, shot("33_overcharge_pick", 30));
+    array_push(s, autotest_step(2, function(st) {
+        autotest_check(st.combat_subphase == "overcharge_pick" && !is_undefined(st.combat_row), "19 aliens: the row scrolls; the overcharge pick comes first");
+        global.at.key = vk_space;
+    }));
+    array_push(s, autotest_step(5, function(st) {
+        autotest_check(st.combat_subphase == "overcharge_pick", "Space can't skip the overcharge pick");
+        global.at.key = -1; global.at.click = true;
+    }));
+    array_push(s, shot("34_overcharged", 12));
+    array_push(s, autotest_step(2, function(st) {
+        autotest_check(st.combat_subphase == "player_weapons" && st.towers[0].weapon.bonus_damage == 3, "clicking a tower picks it");
+        autotest_mouse(960, 280); global.at.wheel = 3;
+    }));
+    array_push(s, shot("35_row_scrolled", 40));
+    array_push(s, autotest_step(2, function(st) {
+        autotest_check(st.combat_scroll_x > 0, "the mouse wheel scrolls the row");
+        autotest_mouse(1780, st.combat_row.bar_y + 4); global.at.hold = true; global.at.click = true;
+    }));
+    array_push(s, autotest_step(3, function(st) { global.at.hold = false; }));
+    array_push(s, shot("36_row_end", 45));
+    array_push(s, autotest_step(2, function(st) {
+        autotest_check(st.combat_scroll_x >= st.combat_row.max - 1, "dragging the scroll bar reaches the end");
+        var xs = st.combat_alien_coords, ok = true;
+        for (var i = 0; i < array_length(xs); i++) if (!is_array(xs[i]) || xs[i][0] < st.combat_row.x || xs[i][0] > st.combat_row.x + st.combat_row.w) ok = false;
+        autotest_check(ok && array_length(xs) == 19, "every alien has a target point inside the window");
+        global.at.vars.last_hp = st.active_zone[18].hp;
+        autotest_mouse(1750, 280);
+    }));
+    array_push(s, autotest_step(5, function(st) { global.at.click = true; }));
+    array_push(s, autotest_step(60, function(st) {
+        autotest_check(array_length(st.active_zone) < 19 || st.active_zone[18].hp < global.at.vars.last_hp, "the last alien can be clicked and hit after scrolling");
+        game_do(st, "combat_skip", {});
+    }));
+    array_push(s, autotest_step(1, undefined, function(st) { return st.combat_subphase == "alien_attacks" && st.alien_attack_idx > 1 && st.alien_attack_idx < 4; }, 900));
+    array_push(s, shot("37_row_follows_attacker", 25));
+    array_push(s, autotest_step(2, function(st) { autotest_check(st.combat_scroll_x < st.combat_row.max * 0.5, "the row follows the attacking alien"); }));
     array_push(s, autotest_step(2, function(st) { st.modal = undefined; st.phase = "player_actions"; st.screen = "title"; }));
     array_push(s, autotest_step(10, function(st) { autotest_finish(); }));
     return s;
@@ -414,6 +487,11 @@ function autotest_scenario_net(is_host) {
             array_push(st.weapons, w);
             game_spawn_alien(st, "drone", "active");
             game_spawn_alien(st, "scout", "active");
+            for (var c = 0; c < array_length(cat); c++) if (cat[c].id == "overcharge_pylon") {
+                var oi = cat[c];
+                var ow = { catalog_id: oi.id, name: oi.name, hp: oi.hp, max_hp: oi.hp, damage: 0, bonus_damage: 0, ability: oi.ability, target_count: 0, splash_count: 0, splash_dmg: 0, cooldown: 0, cost_res: oi.cost_res, power_gem_used: false, disabled: false, stationed_tower: 1, alive: true };
+                st.towers[1].weapon = ow; array_push(st.weapons, ow);
+            }
             st.net_dirty = true;
         }));
         array_push(s, autotest_step(60, function(st) { game_do(st, "chat", { text: "SYNC-2" }); }));
@@ -433,6 +511,8 @@ function autotest_scenario_net(is_host) {
             if (is_undefined(st.towers[0].weapon)) st.towers[0].weapon = st.weapons[0];
             st.towers[0].weapon.alive = true; st.towers[0].weapon.hp = 12; st.towers[0].manual_cooldown = 0;
             st.active_zone = [];
+            st.towers[1].weapon = undefined; // no Overcharge Pylon here: plain damage and energy
+            for (var q = array_length(st.weapons) - 1; q >= 0; q--) if (st.weapons[q].catalog_id == "overcharge_pylon") array_delete(st.weapons, q, 1);
             game_spawn_alien(st, "screamer", "active"); game_spawn_alien(st, "goliath", "active");
             st.players[1].node = "tower_1"; st.players[1].energy = 9; st.players[1].ended_turn = false;
             st.players[0].energy = 9; st.players[0].ended_turn = false;
@@ -515,6 +595,12 @@ function autotest_scenario_net(is_host) {
         array_push(s, autotest_step(70, function(st) { game_do(st, "end_turn", {}); }));
         array_push(s, autotest_step(1, undefined, function(st) { return !is_undefined(st.modal) && st.modal.type == "tactical_combat"; }, 1800));
         array_push(s, autotest_step(1, function(st) { autotest_check(!is_undefined(st.modal) && st.modal.type == "tactical_combat", "combat view opened on client"); }));
+        array_push(s, autotest_step(30, function(st) {
+            autotest_check(st.combat_subphase == "overcharge_pick" && st.overcharge_left == 1 && game_overcharge_can_pick(st, 0), "overcharge pick reached the client");
+            game_do(st, "overcharge_pick", { tower: 0 });
+        }));
+        array_push(s, autotest_step(1, undefined, function(st) { return st.combat_subphase == "player_weapons"; }, 300));
+        array_push(s, autotest_step(1, function(st) { autotest_check(st.towers[0].weapon.bonus_damage == 3, "client's overcharge pick applied by the host"); }));
         array_push(s, autotest_step(60, function(st) {
             var tgt = 0;
             for (var a = 0; a < array_length(st.active_zone); a++) if (st.active_zone[a].catalog_id == "scout") tgt = a;
@@ -664,9 +750,165 @@ function autotest_scenario_logic() {
         st.storage.gold = 35; st.storage.power_gem = 4; st.storage.metal = 10;
         autotest_check(!game_do(st, "rebuild_tower", { tower: 0 }) && !t0.alive, "a tower can only be rebuilt once");
         var t1 = st.towers[1];
-        st.storage.gold = 45; st.storage.power_gem = 3; st.storage.metal = 10;
+        st.storage.gold = 25; st.storage.power_gem = 2; st.storage.metal = 8;
         autotest_check(game_do(st, "reinforce_tower", { tower: 1 }) && t1.max_hp == 15 && t1.hp == 15, "reinforce +5 max HP");
-        autotest_check(!game_do(st, "reinforce_tower", { tower: 1 }), "reinforce needs 45g, 3 gems, 10 metal");
+        autotest_check(st.storage.gold == 0 && st.storage.power_gem == 0 && st.storage.metal == 0, "reinforce costs exactly 25g, 2 gems, 8 metal");
+        autotest_check(!game_do(st, "reinforce_tower", { tower: 1 }), "reinforce refused without materials");
+    }));
+    // V2.2: upgrades, repair costs, Overcharge pick, Railgun cost, Burning spread, buffed supports
+    array_push(s, autotest_step(5, function(st) {
+        var pl = st.players[0];
+        st.phase = "player_actions"; st.modal = undefined; st.active_zone = []; st.spawn_zone = []; st.weapons = [];
+        st.current_player_idx = 0;
+        for (var t = 0; t < 4; t++) { st.towers[t].alive = true; st.towers[t].max_hp = 10; st.towers[t].hp = 10; st.towers[t].weapon = undefined; st.towers[t].manual_cooldown = 0; st.towers[t].manual_powers_this_turn = 0; }
+        var cat = game_get_weapon_catalog(), by_id = {};
+        for (var c = 0; c < array_length(cat); c++) by_id[$ cat[c].id] = cat[c];
+        autotest_check(by_id.energy_pylon.hp == 10 && by_id.resource_drone.hp == 10, "Energy Pylon and Resource Drone have 40% more HP (7 -> 10)");
+        var bp_of = function(it) {
+            return { catalog_id: it.id, name: it.name, hp: it.hp, damage: it.damage, cost_res: it.cost_res, ability: it.ability, target_count: it.target_count, splash_count: it[$ "splash_count"] ?? 0, splash_dmg: it[$ "splash_dmg"] ?? 0 };
+        };
+        var rich = function(st2) { var k = ["wood", "scrap", "stone", "metal", "crystals", "power_gem"]; for (var i = 0; i < 6; i++) st2.storage[$ k[i]] = 20; };
+
+        // --- upgrade
+        pl.node = "workstation"; pl.energy = 30; rich(st);
+        st.blueprints = [bp_of(by_id.turret), bp_of(by_id.turret), bp_of(by_id.turret), bp_of(by_id.cannon)];
+        game_do(st, "craft_bp", { bp: 0, tower: 0 });
+        var tw = st.towers[0].weapon;
+        tw.hp = 3;
+        var m0 = st.storage.metal, wd0 = st.storage.wood, e0 = pl.energy;
+        autotest_check(!game_do(st, "craft_bp", { bp: 2, tower: 0 }), "a different blueprint can't be forged on an armed tower");
+        autotest_check(game_do(st, "craft_bp", { bp: 0, tower: 0 }) && st.towers[0].weapon == tw, "same blueprint upgrades the mounted weapon");
+        autotest_check(tw.max_hp == 18 && tw.hp == 18 && tw.damage == 8 && tw.name == "Turret II", "upgrade: 12 -> 18 HP (repaired), 4 -> 8 damage");
+        autotest_check(st.storage.metal == m0 - 3 && st.storage.wood == wd0 - 2 && pl.energy < e0 && array_length(st.blueprints) == 2, "upgrade costs the blueprint, its materials and energy");
+        autotest_check(!game_do(st, "craft_bp", { bp: 0, tower: 0 }) && tw.damage == 8, "a weapon can only be upgraded once");
+        autotest_check(game_demolish_refund(tw).metal == floor(6 * 0.75 + 0.5), "demolishing an upgraded weapon refunds both sets of materials");
+        autotest_check(by_id.turret.cost_res.metal == 3, "the catalog recipe is untouched");
+        st.blueprints = [bp_of(by_id.energy_pylon), bp_of(by_id.energy_pylon)];
+        game_do(st, "craft_bp", { bp: 0, tower: 1 }); game_do(st, "craft_bp", { bp: 0, tower: 1 });
+        autotest_check(st.towers[1].weapon.max_hp == 15 && st.towers[1].weapon.damage == 0, "support upgrade raises health only");
+        st.blueprints = [game_get_starter_blueprint()];
+        game_do(st, "craft_bp", { bp: 0, tower: 2 });
+        var sw0 = st.storage.stone, se0 = pl.energy;
+        autotest_check(!game_do(st, "craft_bp", { bp: 0, tower: 2 }), "the Makeshift Cannon can't be upgraded");
+        autotest_check(st.towers[2].weapon.damage == 5 && st.towers[2].weapon.max_hp == 4 && st.storage.stone == sw0 && pl.energy == se0 && array_length(st.blueprints) == 1, "a refused upgrade costs nothing");
+
+        // --- repair plan matches what is really used
+        var rw = st.towers[0].weapon;
+        rw.hp = 10; st.storage.wood = 0; st.storage.metal = 5; pl.energy = 9;
+        var plan = game_weapon_repair_plan(st, pl, rw);
+        autotest_check(plan.res == "metal" && game_do(st, "repair_weapon", { tower: 0 }) && st.storage.metal == 4 && rw.hp == 10 + plan.heal, "repair uses exactly what the tooltip promised (Metal)");
+        st.storage.wood = 1;
+        autotest_check(game_weapon_repair_plan(st, pl, rw).res == "wood" && game_do(st, "repair_weapon", { tower: 0 }) && st.storage.wood == 0 && st.storage.metal == 4, "common materials are used first (Wood)");
+        st.storage.metal = 0;
+        autotest_check(game_weapon_repair_plan(st, pl, rw).res == "" && !game_do(st, "repair_weapon", { tower: 0 }), "no materials: repair refused");
+
+        // --- Railgun costs double by hand
+        var gun = function(it, t) { return { catalog_id: it.id, name: it.name, hp: it.hp, max_hp: it.hp, damage: it.damage, bonus_damage: 0, ability: it.ability, target_count: it.target_count, splash_count: 0, splash_dmg: it[$ "splash_dmg"] ?? 0, cooldown: 0, cost_res: it.cost_res, power_gem_used: false, disabled: false, stationed_tower: t, alive: true }; };
+        st.weapons = [];
+        for (var t = 0; t < 4; t++) st.towers[t].weapon = undefined;
+        st.towers[0].weapon = gun(by_id.railgun, 0); array_push(st.weapons, st.towers[0].weapon);
+        st.towers[1].weapon = gun(by_id.turret, 1); array_push(st.weapons, st.towers[1].weapon);
+        var base = game_fire_cost(st, pl, st.towers[1].weapon);
+        autotest_check(game_fire_cost(st, pl, st.towers[0].weapon) == base * 2, "Railgun costs twice as much to fire by hand");
+        game_spawn_alien(st, "goliath", "active");
+        pl.node = "tower_1"; pl.energy = base * 2 + 1;
+        game_do(st, "volley_start", {});
+        game_do(st, "combat_fire", { tower: 0, target: 0 });
+        autotest_check(pl.energy == 1, "the Railgun volley took double energy");
+        for (var k = 0; k < 300 && st.phase != "player_actions"; k++) game_combat_update(st);
+        pl.energy = base * 2 - 1; st.towers[0].manual_powers_this_turn = 0;
+        autotest_check(!game_do(st, "volley_start", {}), "not enough energy for the Railgun");
+
+        // --- Burning and spread damage
+        var mw = gun(by_id.plasma_mortar, 0);
+        st.active_zone = [];
+        var b1 = game_spawn_alien(st, "goliath", "active"), b2 = game_spawn_alien(st, "goliath", "active"), b3 = game_spawn_alien(st, "goliath", "active");
+        b1.vulnerable = true;
+        game_apply_weapon_damage(st, mw, 1);
+        autotest_check(b1.hp == 31 && b2.hp == 28 && b3.hp == 32, "mortar spread: 4 on a burning alien, 3 on the other");
+        game_weapon_upgrade(mw);
+        b1.hp = 35; b2.hp = 35; b3.hp = 35;
+        game_apply_weapon_damage(st, mw, 1);
+        autotest_check(b1.hp == 28 && b2.hp == 21 && b3.hp == 29, "upgraded mortar: 14 damage, 6 spread (7 on burning)");
+        st.active_zone = [];
+        var r1 = game_spawn_alien(st, "goliath", "active"), r2 = game_spawn_alien(st, "drone", "active"), r3 = game_spawn_alien(st, "goliath", "active");
+        r1.vulnerable = true;
+        game_apply_weapon_damage(st, gun(by_id.railgun, 0), 1); // 20 vs 9 HP: 11 overkill, 6 left and 5 right
+        autotest_check(r1.hp == 35 - 7 && r3.hp == 35 - 5, "railgun pierce: +1 on a burning alien");
+
+        // --- Overcharge Pylon: forced pick, one tower
+        st.weapons = []; st.active_zone = [];
+        for (var t = 0; t < 4; t++) { st.towers[t].weapon = undefined; st.towers[t].manual_cooldown = 0; st.towers[t].manual_powers_this_turn = 0; }
+        st.towers[0].weapon = gun(by_id.turret, 0); st.towers[1].weapon = gun(by_id.cannon, 1); st.towers[2].weapon = gun(by_id.overcharge_pylon, 2);
+        for (var t = 0; t < 3; t++) array_push(st.weapons, st.towers[t].weapon);
+        var og = game_spawn_alien(st, "goliath", "active");
+        game_begin_defense(st);
+        autotest_check(st.combat_subphase == "overcharge_pick" && st.overcharge_left == 1, "combat opens on the overcharge pick");
+        autotest_check(!game_do(st, "combat_fire", { tower: 0, target: 0 }) && !game_do(st, "combat_skip", {}) && array_length(st.combat_player_projectiles) == 0 && st.phase == "combat_weapons", "nothing can fire or be skipped before the pick");
+        autotest_check(!game_do(st, "overcharge_pick", { tower: 2 }) && !game_do(st, "overcharge_pick", { tower: 3 }), "the pylon itself and empty towers can't be picked");
+        autotest_check(game_do(st, "overcharge_pick", { tower: 1 }) && st.towers[1].weapon.bonus_damage == 3 && st.towers[0].weapon.bonus_damage == 0, "only the picked tower is boosted");
+        autotest_check(st.combat_subphase == "player_weapons" && !game_do(st, "overcharge_pick", { tower: 0 }), "one pick per pylon, then weapons unlock");
+        game_do(st, "combat_fire", { tower: 1, target: 0 });
+        for (var k = 0; k < 40; k++) game_combat_update(st);
+        autotest_check(og.hp == 35 - 12, "boosted cannon deals 9 + 3");
+        st.phase = "player_actions"; st.modal = undefined; st.combat_player_projectiles = [];
+        game_advance_wave_phase(st);
+        autotest_check(st.towers[1].weapon.bonus_damage == 0, "the boost ends with the combat");
+        st.phase = "player_actions"; st.modal = undefined; st.spawn_zone = [];
+        // Manual firing: every salvo of every gun is overcharged, also after leaving and coming back
+        st.active_zone = [];
+        var mg = game_spawn_alien(st, "goliath", "active");
+        mg.hp = 200; mg.max_hp = 200;
+        st.towers[0].weapon.hp = 12; st.towers[0].weapon.alive = true; st.towers[1].weapon.hp = 10; st.towers[1].weapon.alive = true;
+        for (var t = 0; t < 4; t++) { st.towers[t].manual_cooldown = 0; st.towers[t].manual_powers_this_turn = 0; }
+        pl.node = "tower_1"; pl.energy = 30;
+        game_do(st, "volley_start", {});
+        for (var sv = 1; sv <= 3; sv++) {
+            var mh = mg.hp;
+            game_do(st, "combat_fire", { tower: 0, target: 0 }); game_do(st, "combat_fire", { tower: 0, target: 0 });
+            for (var k = 0; k < 60; k++) game_combat_update(st);
+            autotest_check(mg.hp == mh - 14, "manual salvo " + string(sv) + " is overcharged (2 x 7)");
+        }
+        game_do(st, "combat_skip", {});
+        autotest_check(st.phase == "player_actions" && st.towers[0].weapon.bonus_damage == 0, "the boost is not left on the weapon");
+        game_do(st, "volley_start", {});
+        var mh2 = mg.hp;
+        game_do(st, "combat_fire", { tower: 0, target: 0 }); game_do(st, "combat_fire", { tower: 0, target: 0 });
+        for (var k = 0; k < 60; k++) game_combat_update(st);
+        autotest_check(mg.hp == mh2 - 14, "still overcharged after leaving and coming back");
+        game_do(st, "combat_skip", {});
+        pl.node = "tower_2"; pl.energy = 30;
+        game_do(st, "volley_start", {});
+        mh2 = mg.hp;
+        game_do(st, "combat_fire", { tower: 1, target: 0 });
+        for (var k = 0; k < 60; k++) game_combat_update(st);
+        autotest_check(mg.hp == mh2 - 12, "a second gun fired the same day is overcharged too (9 + 3)");
+        game_do(st, "combat_skip", {});
+        st.phase = "player_actions"; st.modal = undefined;
+        // and the next combat still asks for one pick, boosting only that weapon
+        game_begin_defense(st);
+        autotest_check(st.combat_subphase == "overcharge_pick" && st.towers[0].weapon.bonus_damage == 0 && st.towers[1].weapon.bonus_damage == 0, "combat still asks for its own pick");
+        st.phase = "player_actions"; st.modal = undefined; st.combat_player_projectiles = [];
+        // without a Pylon there is no boost
+        for (var q = array_length(st.weapons) - 1; q >= 0; q--) if (st.weapons[q].catalog_id == "overcharge_pylon") array_delete(st.weapons, q, 1);
+        st.towers[2].weapon = undefined;
+        pl.node = "tower_1"; pl.energy = 30;
+        game_do(st, "volley_start", {});
+        mh2 = mg.hp;
+        game_do(st, "combat_fire", { tower: 0, target: 0 }); game_do(st, "combat_fire", { tower: 0, target: 0 });
+        for (var k = 0; k < 60; k++) game_combat_update(st);
+        autotest_check(mg.hp == mh2 - 8, "no Pylon: no boost");
+        game_do(st, "combat_skip", {});
+        st.phase = "player_actions"; st.modal = undefined;
+        // two pylons, but no gun ready: no pick
+        st.towers[0].weapon = undefined; st.towers[1].weapon = undefined;
+        st.active_zone = []; game_spawn_alien(st, "drone", "active");
+        game_begin_defense(st);
+        autotest_check(st.combat_subphase != "overcharge_pick", "no ready weapon: no pick to get stuck on");
+        st.phase = "player_actions"; st.modal = undefined; st.active_zone = []; st.weapons = []; st.ability_fx = []; st.turn_popup_timer = 0; st.combat_projectiles = [];
+        for (var t = 0; t < 4; t++) st.towers[t].weapon = undefined;
+        st.blueprints = [game_get_starter_blueprint()];
+        pl.energy = 9;
     }));
     // Starter blueprint + Hatcher
     array_push(s, autotest_step(5, function(st) {

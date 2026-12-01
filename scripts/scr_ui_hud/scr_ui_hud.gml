@@ -348,7 +348,7 @@ function ui_draw_board(state, mx, my) {
             var by0 = node.y - r - 44;
             var gx = bx0 + 12;
             ui_shadow(bx0, by0, bx0 + bw, by0 + 30, 6, 0.4);
-            ui_box(bx0, by0, bx0 + bw, by0 + 30, make_color_rgb(28, 16, 20), C_WEAPON, 7);
+            ui_box(bx0, by0, bx0 + bw, by0 + 30, make_color_rgb(28, 16, 20), (wep[$ "upgraded"] ?? false) ? make_color_rgb(255, 214, 60) : C_WEAPON, 7);
             ui_icon_weapon(gx + 10, by0 + 13, wep.catalog_id, 18, C_WEAPON);
             draw_set_halign(fa_left); draw_set_valign(fa_middle);
             draw_set_color(C_TEXT);
@@ -853,7 +853,7 @@ function ui_context_actions(state, pl) {
             var tw = state.towers[node.tower_idx];
             var has_wep = !is_undefined(tw.weapon) && tw.weapon.alive && tw.weapon.hp > 0;
             if (!has_wep) return [["Fire", "F", false, "default", "", {}, "", tw.alive ? "No weapon mounted here - forge one at the Workshop." : "This tower is destroyed."], view_ws];
-            var fc = game_fire_cost(state, pl);
+            var fc = game_fire_cost(state, pl, tw.weapon);
             var gun = tw.weapon.damage > 0;
 
             var f_ok = can_act && gun && tw.manual_cooldown <= 0 && pl.energy >= fc && array_length(state.active_zone) > 0;
@@ -1193,7 +1193,9 @@ function ui_draw_tooltip(state, mx, my) {
     draw_set_alpha(state.tip_t);
     draw_set_font(fnt_body);
     var tw = string_width_ext(tip, 22, 440) + 26;
-    var th = string_height_ext(tip, 22, 440) + 22;
+    var tip_nl = string_pos("\n", tip);
+    if (tip_nl > 0) { draw_set_font(fnt_bold); tw = max(tw, string_width(string_copy(tip, 1, tip_nl - 1)) + 28); draw_set_font(fnt_body); } // the title line is bold
+var th = string_height_ext(tip, 22, 440) + 22;
     var tx = clamp(mx + 18, 10, 1910 - tw);
     var ty = clamp(my + 20, 10, 1070 - th);
     if (my + 20 + th > 1070) ty = my - th - 12;
@@ -1672,6 +1674,9 @@ function ui_draw_combat_tower_card(state, t, x, y, w, h, mx, my) {
     var used = state.tower_weapon_used[t];
     var sel = (state.combat_selected_tower == t && !used && has_wep);
     var phase_w = (state.combat_subphase == "player_weapons");
+    var picking = (state.combat_subphase == "overcharge_pick");
+    var can_pick = picking && game_overcharge_can_pick(state, t);
+    var gold = make_color_rgb(255, 214, 60);
 
     if (!tow.alive) {
         ui_box(xo, y, xo + w, y + h, make_color_rgb(24, 12, 16), C_BAD_D, 10);
@@ -1690,11 +1695,18 @@ function ui_draw_combat_tower_card(state, t, x, y, w, h, mx, my) {
     var border = C_LINE;
     if (has_wep && !used && phase_w) border = hov ? C_ACCENT : C_LINE_HI;
     if (sel) { fill = make_color_rgb(14, 40, 58); border = C_ACCENT; }
-    if (used || !has_wep) fill = make_color_rgb(17, 21, 31);
+    if (used || !has_wep || (picking && !can_pick)) fill = make_color_rgb(17, 21, 31);
+    if (can_pick) {
+        var pk = 0.5 + 0.5 * sin(current_time * 0.008);
+        fill = hov ? make_color_rgb(66, 54, 14) : ui_col_mix(make_color_rgb(34, 29, 14), make_color_rgb(48, 40, 14), pk);
+        border = gold;
+        ui_glow(xo + w * 0.5, y + h * 0.5, w * 0.62, gold, hov ? 0.4 : (0.14 + 0.12 * pk));
+    }
     fill = ui_col_mix(fill, C_BAD_D, hit);
     if (sel) ui_glow(xo + w * 0.5, y + h * 0.5, w * 0.6, C_ACCENT, 0.18);
     ui_box(xo, y, xo + w, y + h, fill, border, 10);
     if (sel) ui_corner_brackets(xo - 3, y - 3, xo + w + 3, y + h + 3, 18, C_ACCENT, 2);
+    if (can_pick && hov) ui_corner_brackets(xo - 3, y - 3, xo + w + 3, y + h + 3, 18, gold, 2);
 
     // Header
     ui_keycap(xo + 12, y + 22, string(t + 1));
@@ -1727,6 +1739,8 @@ function ui_draw_combat_tower_card(state, t, x, y, w, h, mx, my) {
 else if (used && state.tower_weapon_max_shots[t] == 0) { st_lbl = "CHARGING"; st_col = C_WARN; }
     else if (used) { st_lbl = "SPENT"; st_col = C_FAINT; }
     else if (sel) { st_lbl = "ARMED"; st_col = C_ACCENT; }
+    if (can_pick) { st_lbl = "PICK"; st_col = gold; }
+    else if (wep.bonus_damage > 0 && st_lbl == "READY") { st_lbl = "OVERCHARGED"; st_col = gold; }
     draw_set_font(fnt_small);
     var pw = string_width(st_lbl) + 16;
     ui_pill(xo + w - pw - 12, y + 12, st_lbl, merge_color(st_col, c_black, 0.75), st_col, st_col, 22);
@@ -1736,7 +1750,7 @@ else if (used && state.tower_weapon_max_shots[t] == 0) { st_lbl = "CHARGING"; st
     ui_icon_weapon(xo + 34, y + 70, wep.catalog_id, 40, icon_col);
     draw_set_font(fnt_h3);
     draw_set_halign(fa_left); draw_set_valign(fa_middle);
-    draw_set_color(used ? C_DIM : C_TEXT);
+    draw_set_color(used ? C_DIM : ((wep[$ "upgraded"] ?? false) ? gold : C_TEXT));
     draw_text(xo + 66, y + 60, ui_fit_text(wep.name, w - 80));
     ui_bar(xo + 66, y + 78, w - 130, 7, wep.hp / max(1, wep.max_hp), C_WEAPON);
     draw_set_font(fnt_small);
@@ -1773,14 +1787,17 @@ else if (used && state.tower_weapon_max_shots[t] == 0) { st_lbl = "CHARGING"; st
 
     // Footer
     var fy = y + h - 50;
-    var fire_tag = is_undefined(vol) ? "" : ("  (" + string(game_fire_cost(state, state.players[vol.player])) + "E)");
+    var fire_tag = is_undefined(vol) ? "" : ("  (" + string(game_fire_cost(state, state.players[vol.player], wep)) + "E)");
     if (wep.catalog_id == "tesla" && !used && phase_w) {
         res.tesla_hover = ui_draw_button(xo + 14, fy, w - 28, 38, "Discharge - hit every alien" + fire_tag, true, true, mx, my, "amber", sel ? (is_undefined(vol) ? "Space" : "F") : "");
     } else {
         draw_set_font(fnt_small);
         draw_set_halign(fa_center); draw_set_valign(fa_middle);
         var hint = "", hcol = C_FAINT;
-        if (!phase_w) hint = used ? "Spent for today" : "Standing by";
+        if (can_pick) { hint = "Click or press " + string(t + 1) + " to overcharge (+3 damage)"; hcol = gold; }
+        else if (picking) hint = (wep.bonus_damage > 0) ? "Overcharged" : "Waiting for the overcharge pick";
+        else if (st_lbl == "SUPPORT") hint = "Support - doesn't attack";
+        else if (!phase_w) hint = used ? "Spent for today" : "Standing by";
         else if (st_lbl == "OFFLINE") hint = "Offline - only the manned weapon fires";
         else if (st_lbl == "EMP DISABLED") hint = "Disabled by an EMP Weaver";
         else if (used && !is_undefined(vol)) hint = (array_length(state.active_zone) == 0) ? "Walls clear" : "Not enough Energy to fire again";
@@ -2323,7 +2340,7 @@ function ui_draw_ability_fx(state, combat) {
 
 /// @desc Draws an alien's attack value right-aligned, showing live boosts (Screamer) and penalties (Shocked)
 function ui_draw_alien_attack(state, al, rx, cy, active) {
-    var bonus = active ? game_alien_scream_bonus(state, al) : 0;
+    var bonus = active ? game_alien_scream_bonus(state, al) : 0; // Screamer
     var shock = (active && al.tesla_weakened && al.damage > 0) ? -1 : 0;
     var total = max(0, al.damage + bonus + shock);
     var col = C_WEAPON;

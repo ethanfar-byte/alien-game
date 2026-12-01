@@ -156,7 +156,7 @@ function game_get_weapon_catalog() {
             damage: 20,
             cost_gold: 18,
             cost_res: { metal: 5, power_gem: 3 },
-            ability: "Attacks every other wave. Overkill damage pierces into the aliens on both sides (all of it if only one side has one).",
+            ability: "Attacks every other wave. Overkill pierces into the aliens on both sides (all of it if only one side has one). Manual firing costs double.",
             target_count: 1,
             cooldown_wave: 2
         },
@@ -203,7 +203,7 @@ function game_get_weapon_catalog() {
         {
             id: "resource_drone",
             name: "Resource Drone",
-            hp: 7,
+            hp: 10,
             damage: 0,
             cost_gold: 10,
             cost_res: { scrap: 3, crystals: 1 },
@@ -229,13 +229,13 @@ function game_get_weapon_catalog() {
             damage: 0,
             cost_gold: 17,
             cost_res: { crystals: 3, metal: 2, power_gem: 2 },
-            ability: "Buffs 2 weapons for +3 base damage this wave; manual reuse cost reduced from 2 to 1 energy.",
+            ability: "Each combat you pick 1 weapon to get +3 damage. Weapons fired manually always get it, and cost half the energy.",
             target_count: 0
         },
         {
             id: "energy_pylon",
             name: "Energy Pylon",
-            hp: 7,
+            hp: 10,
             damage: 0,
             cost_gold: 12,
             cost_res: { crystals: 2, wood: 2, power_gem: 1 },
