@@ -57,6 +57,7 @@ Temporary Items
 # GameMaker temporary files
 *.resource_order
 *.old
+*.old.*
 cache/
 output/
 build_test.win

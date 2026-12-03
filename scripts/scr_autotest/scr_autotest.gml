@@ -921,6 +921,35 @@ function autotest_scenario_logic() {
         game_apply_weapon_damage(st, gun(by_id.turret, 1), 0);
         autotest_check(fb.hp == 35 - 6 - 5, "other weapons still get +1 on a burning alien");
 
+        // --- Shield Generator overload: the aliens it kills leave the walls when the attacks end
+        var run_retaliation = function(st) {
+            game_start_alien_attack_phase(st);
+            for (var k = 0; k < 3000 && st.combat_subphase != "combat_concluded" && st.phase != "game_over"; k++) { st.turn_popup_timer = 0; game_combat_update(st); }
+        };
+        var day0 = st.round_number;
+        for (var t = 0; t < 4; t++) { st.towers[t].weapon = undefined; st.towers[t].alive = true; st.towers[t].hp = st.towers[t].max_hp; }
+        st.weapons = [gun(by_id.shield_generator, -1)]; st.weapons[0].hp = 1;
+        st.active_zone = []; st.spawn_zone = [];
+        var sk1 = game_spawn_alien(st, "goliath", "active"), sk2 = game_spawn_alien(st, "goliath", "active");
+        sk1.hp = 3; sk2.hp = 20;
+        run_retaliation(st);
+        var any_dead = false;
+        for (var a = 0; a < array_length(st.active_zone); a++) if (!st.active_zone[a].alive || st.active_zone[a].hp <= 0) any_dead = true;
+        autotest_check(!st.weapons[0].alive && !sk1.alive && sk2.hp == 16, "shield overload hit every alien for 4");
+        autotest_check(!any_dead && array_length(st.active_zone) == 1 && st.active_zone[0] == sk2, "aliens killed by the shield leave the walls right away");
+        // the shield kills the last aliens on the final day: that is a victory
+        st.weapons = [gun(by_id.shield_generator, -1)]; st.weapons[0].hp = 1;
+        st.active_zone = [];
+        var sk3 = game_spawn_alien(st, "goliath", "active"), sk4 = game_spawn_alien(st, "goliath", "active");
+        sk3.hp = 2; sk4.hp = 4;
+        st.round_number = game_final_day(st);
+        run_retaliation(st);
+        autotest_check(array_length(st.active_zone) == 0 && st.combat_concluded_reason == "aliens_eradicated", "shield wipes the walls: combat reports every alien down");
+        game_combat_conclude(st);
+        autotest_check(st.phase == "victory", "shield clearing the final wave wins the game");
+        st.round_number = day0; st.phase = "player_actions"; st.modal = undefined; st.combat_projectiles = []; st.combat_subphase = "player_weapons";
+        for (var t = 0; t < 4; t++) { st.towers[t].alive = true; st.towers[t].hp = st.towers[t].max_hp; }
+
         // --- Overcharge Pylon: forced pick, one tower
         st.weapons = []; st.active_zone = [];
         for (var t = 0; t < 4; t++) { st.towers[t].weapon = undefined; st.towers[t].manual_cooldown = 0; st.towers[t].manual_powers_this_turn = 0; }

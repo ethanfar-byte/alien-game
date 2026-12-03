@@ -2908,8 +2908,10 @@ function game_combat_update(state) {
                 if (launched) {
                     state.alien_attack_delay = state.combat_speed_2x ? 9 : 18;
                 } else if (state.phase != "game_over") {
+                    // Aliens killed during the retaliation (Shield Generator overload) leave the walls now
+                    game_purge_dead_aliens(state);
                     state.combat_subphase = "combat_concluded";
-                    state.combat_concluded_reason = "retaliation_ended";
+                    state.combat_concluded_reason = (array_length(state.active_zone) == 0) ? "aliens_eradicated" : "retaliation_ended";
                 }
                 if (state.is_online) state.net_dirty = true;
             }
@@ -2931,7 +2933,13 @@ function game_combat_visual_update(state) {
 }
 
 /// @desc Closes a concluded combat: victory check, otherwise the next day begins
+/// @desc Removes dead aliens from the walls
+function game_purge_dead_aliens(state) {
+    for (var i = array_length(state.active_zone) - 1; i >= 0; i--) if (!state.active_zone[i].alive) array_delete(state.active_zone, i, 1);
+}
+
 function game_combat_conclude(state) {
+    game_purge_dead_aliens(state);
     if (state.round_number >= game_final_day(state) && !state.endless_mode && array_length(state.active_zone) == 0 && array_length(state.spawn_zone) == 0) {
         state.phase = "victory";
         state.modal = { type: "victory" };
