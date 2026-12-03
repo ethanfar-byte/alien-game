@@ -244,7 +244,7 @@ function ui_draw_modal_body(state, mx, my) {
         draw_text(box_x + 280, box_y + 32, "Attack Power: " + string(al.damage) + " Damage");
         
         // Status Condition
-        var stat_str = al.frozen ? "FROZEN (Deals 0 dmg next attack)" : (al.vulnerable ? "VULNERABLE (+1 damage taken)" : "Active Combat Ready");
+        var stat_str = al.frozen ? "FROZEN (Deals 0 dmg next attack)" : (al.vulnerable ? "BURNING (+1 damage from other weapons)" : "Active Combat Ready");
         draw_set_color(al.frozen ? C_ACCENT : (al.vulnerable ? C_WARN : make_color_rgb(180, 210, 240)));
         draw_text(box_x + 55, box_y + 68, "Status Condition: " + stat_str);
         
@@ -1200,6 +1200,8 @@ function ui_draw_title_screen(state, mx, my) {
     draw_set_font(fnt_h2);
     draw_set_color(C_AMBER);
     draw_text(lx + 6, ly + 74, "HOLD THE OUTPOST FOR 20 DAYS");
+    // Autotest "showcase" capture: just the logo and the planet, no menu, footer or credits
+    if (autotest_active() && (global.at[$ "showcase"] ?? false)) { draw_set_font(fnt_body); return; }
 
     // Menu
     var items = [

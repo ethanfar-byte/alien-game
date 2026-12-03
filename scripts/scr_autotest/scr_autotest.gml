@@ -155,6 +155,7 @@ function autotest_build_scenario(name) {
     var s = [];
     switch (name) {
         case "ui_tour":    s = autotest_scenario_ui_tour(); break;
+        case "showcase":   s = autotest_scenario_showcase(); break;
         case "net_host":   s = autotest_scenario_net(true); break;
         case "logic":      s = autotest_scenario_logic(); break;
         case "balance":    s = autotest_scenario_balance(); break;
@@ -169,6 +170,78 @@ function autotest_build_scenario(name) {
 
 /// @desc Visits every screen and modal and captures screenshots.
 /// Convention: a step either changes state OR captures a shot; captures come after a settle wait.
+/// @desc Clean screenshots for presentations: title art without the menu, and a busy mid-game board
+function autotest_scenario_showcase() {
+    var s = [];
+    array_push(s, autotest_step(5, function(st) { global.at.showcase = true; autotest_mouse(-1000, -1000); }));
+    array_push(s, autotest_step(70, function(st) { autotest_shot("title_clean"); }));
+    array_push(s, autotest_step(2, function(st) {
+        global.at.showcase = false;
+        st.setup_player_count = 3; st.setup_player_classes = [1, 2, 4, 0];
+        st.setup_player_names = ["Ethan", "Owen", "Joshua", "Player 4"];
+        input_launch_local(st);
+        st.round_number = 9;
+        st.storage.gold = 23; st.storage.wood = 6; st.storage.metal = 5; st.storage.stone = 4; st.storage.crystals = 3; st.storage.scrap = 4; st.storage.power_gem = 2;
+        var cat = game_get_weapon_catalog(), picks = ["turret", "railgun", "plasma_mortar", "tesla"];
+        for (var t = 0; t < 4; t++) {
+            for (var c = 0; c < array_length(cat); c++) if (cat[c].id == picks[t]) {
+                var it = cat[c];
+                var w = { catalog_id: it.id, name: it.name, hp: it.hp, max_hp: it.hp, damage: it.damage, bonus_damage: 0, ability: it.ability, target_count: it.target_count, splash_count: 0, splash_dmg: it[$ "splash_dmg"] ?? 0, cooldown: 0, cost_res: it.cost_res, power_gem_used: false, disabled: false, stationed_tower: t, alive: true };
+                st.towers[t].weapon = w; array_push(st.weapons, w);
+            }
+        }
+        game_weapon_upgrade(st.towers[0].weapon);
+        st.towers[1].hp = 7; st.towers[3].hp = 8;
+        var at_walls = ["drone", "screamer", "armorback", "goliath", "leech", "hatcher"];
+        for (var i = 0; i < array_length(at_walls); i++) game_spawn_alien(st, at_walls[i], "active");
+        game_spawn_alien(st, "scout", "spawn"); game_spawn_alien(st, "emp_weaver", "spawn");
+        st.players[0].node = "cave_2"; st.players[1].node = "workstation"; st.players[2].node = "tower_3";
+        for (var p = 0; p < 3; p++) { var nd = st.nodes[$ st.players[p].node]; st.players[p].anim_x = nd.x; st.players[p].anim_y = nd.y; }
+        st.players[0].energy = 4; st.players[1].energy = 5; st.players[2].energy = 2;
+        game_log(st, "[CHAT] Owen: Turret II is online. Screamer at the walls!");
+        st.turn_popup_timer = 0; st.toast_timer = 0;
+    }));
+    array_push(s, autotest_step(90, function(st) { st.turn_popup_timer = 0; st.toast_timer = 0; }));
+    array_push(s, autotest_step(30, function(st) { autotest_shot("board_clean"); }));
+
+    // Attack screen with no effects playing: first a row of seven different aliens, then a battle in progress
+    var calm = function(st) {
+        st.ability_fx = []; st.combat_impact_effects = []; st.combat_texts = []; st.combat_arcs = []; st.dying_aliens = [];
+        st.combat_player_projectiles = []; st.combat_projectiles = []; st.turn_popup_timer = 0; st.toast_timer = 0; st.screen_shake = 0;
+        for (var t = 0; t < 4; t++) st.tower_hit_flash[t] = 0;
+        for (var a = 0; a < array_length(st.active_zone); a++) st.active_zone[a].flash = 0;
+        autotest_mouse(-1000, -1000);
+    };
+    global.at.vars.calm = calm;
+    array_push(s, autotest_step(2, function(st) {
+        st.active_zone = []; st.spawn_zone = [];
+        var row = ["drone", "acid_spitter", "hatcher", "armorback", "leech", "alien_queen", "goliath"];
+        for (var i = 0; i < array_length(row); i++) game_spawn_alien(st, row[i], "active");
+        game_begin_defense(st);
+        global.at.vars.calm(st);
+    }));
+    array_push(s, autotest_step(40, function(st) { global.at.vars.calm(st); }));
+    array_push(s, autotest_step(20, function(st) { global.at.vars.calm(st); autotest_shot("alien_row_clean"); }));
+    array_push(s, autotest_step(2, function(st) {
+        st.modal = undefined; st.phase = "player_actions"; st.active_zone = [];
+        var row = ["screamer", "saboteur", "drooper", "broodlord", "the_syphon"];
+        for (var i = 0; i < array_length(row); i++) game_spawn_alien(st, row[i], "active");
+        st.spawn_zone = [];
+        game_begin_defense(st);
+        // a fight in progress: some damage dealt, one alien burning, one frozen, the Railgun already fired
+        st.active_zone[1].hp = 6; st.active_zone[1].vulnerable = true;
+        st.active_zone[2].frozen = true;
+        st.active_zone[3].hp = 17;
+        st.tower_weapon_used[1] = true; st.tower_weapon_shots[1] = 0;
+        st.combat_selected_tower = 0;
+        global.at.vars.calm(st);
+    }));
+    array_push(s, autotest_step(40, function(st) { global.at.vars.calm(st); }));
+    array_push(s, autotest_step(20, function(st) { global.at.vars.calm(st); autotest_shot("combat_clean"); }));
+    array_push(s, autotest_step(10, function(st) { autotest_finish(); }));
+    return s;
+}
+
 function autotest_scenario_ui_tour() {
     var s = [];
     var shot = function(_name, _wait = 20) {
@@ -835,6 +908,18 @@ function autotest_scenario_logic() {
         r1.vulnerable = true;
         game_apply_weapon_damage(st, gun(by_id.railgun, 0), 1); // 20 vs 9 HP: 11 overkill, 6 left and 5 right
         autotest_check(r1.hp == 35 - 7 && r3.hp == 35 - 5, "railgun pierce: +1 on a burning alien");
+
+        // --- The Flamethrower sets aliens burning but gets no bonus from it itself
+        st.active_zone = [];
+        var fb = game_spawn_alien(st, "goliath", "active");
+        var fl = gun(by_id.flamethrower, 0);
+        game_apply_weapon_damage(st, fl, 0);
+        autotest_check(fb.vulnerable && fb.hp == 35 - 3, "Flamethrower hit sets Burning (3 damage)");
+        game_apply_weapon_damage(st, fl, 0);
+        autotest_check(fb.hp == 35 - 6, "Flamethrower deals no extra damage to a burning alien");
+        autotest_check(game_predict_damage(fl, fb) == 3 && game_predict_damage(gun(by_id.turret, 1), fb) == 5, "damage preview: Flamethrower 3, Turret 4 + 1 on a burning alien");
+        game_apply_weapon_damage(st, gun(by_id.turret, 1), 0);
+        autotest_check(fb.hp == 35 - 6 - 5, "other weapons still get +1 on a burning alien");
 
         // --- Overcharge Pylon: forced pick, one tower
         st.weapons = []; st.active_zone = [];

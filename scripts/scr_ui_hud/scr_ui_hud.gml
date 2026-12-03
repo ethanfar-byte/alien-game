@@ -1992,7 +1992,7 @@ function ui_combat_alien_tip(state, al, locked) {
     tip += al.ability;
     if (al.catalog_id == "hatcher") tip += "\nNext brood: " + (((al[$ "broods"] ?? 0) == 0) ? "1 Hatchling" : "2 Hatchlings") + " at the end of the day.";
     if (al.frozen) tip += "\nFROZEN: deals 0 damage on its next attack.";
-    if (al.vulnerable) tip += "\nBURNING: takes +1 damage from every hit this turn.";
+    if (al.vulnerable) tip += "\nBURNING: takes +1 damage from every other weapon this turn.";
     if (al.tesla_weakened) tip += "\nSHOCKED: deals 1 less damage on its next attack.";
     if (state.combat_subphase == "player_weapons") {
         if (locked) tip += "\nA Scout is alive - shoot the Scout first.";

@@ -136,7 +136,7 @@ function game_get_weapon_catalog() {
             damage: 1,
             cost_gold: 6,
             cost_res: { metal: 2, scrap: 3 },
-            ability: "Fires 5 shots of 1 damage. Shreds Hatchlings and Scouts, and every bonus (Overcharge +3, Burning +1) applies to each shot.",
+            ability: "Fires 5 shots of 1 damage. Shreds Hatchlings and Scouts.",
             target_count: 5
         },
         {

@@ -1611,7 +1611,7 @@ function game_apply_weapon_damage(state, w, target_idx) {
 
     var target = state.active_zone[target_idx];
     var dmg = w.damage + w.bonus_damage;
-    if (target.vulnerable) dmg += 1;                               // Flamethrower vulnerability
+    if (target.vulnerable && w.catalog_id != "flamethrower") dmg += 1; // Burning: +1 from every OTHER weapon
     game_ability_fx_defense(state, target, dmg);
     if (target.catalog_id == "armorback") dmg = max(1, dmg - 1);    // Armorback plating
     if (target.catalog_id == "apex_predator") dmg = min(10, dmg);   // Apex cap
@@ -1686,7 +1686,7 @@ function game_damage_alien(state, idx, dmg, w, from_idx, arc_style, arc_col) {
     if (idx < 0 || idx >= array_length(state.active_zone) || dmg <= 0) return;
     var al = state.active_zone[idx];
     if (!al.alive) return;
-    if (al.vulnerable) dmg += 1; // Burning aliens take +1 from every hit, spread damage included
+    if (al.vulnerable && w.catalog_id != "flamethrower") dmg += 1; // Burning: +1 from other weapons, spread damage included
     game_ability_fx_defense(state, al, dmg);
     if (al.catalog_id == "armorback") dmg = max(1, dmg - 1);
     if (al.catalog_id == "apex_predator") dmg = min(10, dmg);
@@ -3414,7 +3414,7 @@ function game_ability_fx_defense(state, al, raw) {
 /// @desc Damage one hit of a weapon will really do to an alien (Burning, armour and the Apex cap included)
 function game_predict_damage(w, al) {
     var d = w.damage + w.bonus_damage;
-    if (al.vulnerable) d += 1;
+    if (al.vulnerable && w.catalog_id != "flamethrower") d += 1;
     if (al.catalog_id == "armorback") d = max(1, d - 1);
     if (al.catalog_id == "apex_predator") d = min(10, d);
     return d;
