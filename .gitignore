@@ -61,6 +61,7 @@ cache/
 output/
 build_test.win
 build_standalone/
+Showcase/
 .vs/
 *.yydebug
 
