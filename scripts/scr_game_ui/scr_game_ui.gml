@@ -1664,9 +1664,9 @@ function ui_draw_online_browser_screen(state, mx, my) {
     draw_set_color(make_color_rgb(0, 229, 255));
     ui_text_scaled(con_x + 30, con_y + 32, "LOCAL WI-FI MULTIPLAYER // PUBLIC ROOM BROWSER", 1.35);
     draw_set_color(make_color_rgb(140, 180, 215));
-    var scan_rng = network_scan_range(state);
     var my_ip_txt = (state.net_local_ip != "") ? ("Your IP: " + state.net_local_ip) : "Your IP: detecting...";
-    draw_text(con_x + 30, con_y + 54, my_ip_txt + "   |   " + ((scan_rng != "") ? ("Searching " + scan_rng) : "Searching this PC and Wi-Fi broadcasts") + "   (TCP 6510 / UDP 6511-6512)");
+    var n_friends = array_length(state.net_peers);
+    draw_text(con_x + 30, con_y + 54, my_ip_txt + "   |   Listening for Wi-Fi beacons" + ((n_friends > 0) ? ("  +  asking " + string(n_friends) + " friend" + ((n_friends == 1) ? "" : "s") + " you've played with") : "") + "   |   Have a room code? Type it in the box below.");
     
     // User Identity & Status Strip
     draw_set_halign(fa_right);
@@ -1679,8 +1679,7 @@ function ui_draw_online_browser_screen(state, mx, my) {
     draw_circle(con_x + con_w - 250, con_y + 54, 5, false);
     draw_set_color(make_color_rgb(160, 220, 180));
     draw_set_halign(fa_left);
-    var scan_pct = network_scan_progress(state);
-    draw_text(con_x + con_w - 238, con_y + 54, (scan_pct < 1) ? ("Scanning... " + string(floor(scan_pct * 100)) + "%") : "Scan done - listening");
+    draw_text(con_x + con_w - 238, con_y + 54, "Listening for rooms...");
     
     // -----------------------------------------------------------------
     // ACTION CONTROLS ROW
@@ -1701,7 +1700,7 @@ function ui_draw_online_browser_screen(state, mx, my) {
     ui_text_scaled(create_x + create_w * 0.5, act_y + act_h * 0.5, "+ CREATE PUBLIC ROOM", 1.2);
     
     // Refresh Discovery Ping Button
-    var ref_w = 210;
+    var ref_w = 250;
     var ref_x = create_x + create_w + 16;
     state.online_browser_refresh_hover = ui_draw_button(ref_x, act_y, ref_w, act_h, "REFRESH ROOMS [R]", true, false, mx, my);
     
@@ -1712,7 +1711,7 @@ function ui_draw_online_browser_screen(state, mx, my) {
     
     draw_set_halign(fa_left); draw_set_valign(fa_middle);
     draw_set_color(make_color_rgb(140, 180, 220));
-    draw_text(dir_x + 14, act_y + act_h * 0.5, "Direct IP:");
+    draw_text(dir_x + 14, act_y + act_h * 0.5, "Code / IP:");
     
     // IP input textbox
     var ip_bx = dir_x + 95;
@@ -1722,18 +1721,19 @@ function ui_draw_online_browser_screen(state, mx, my) {
     
     var is_editing_ip = state.net_direct_ip_editing;
     state.online_browser_ip_hover = ui_point_in_rect(mx, my, ip_bx, ip_by, ip_bw, ip_bh);
-    if (state.online_browser_ip_hover && !is_editing_ip) state.hover_tooltip = "Click to type the host's IP address";
+    if (state.online_browser_ip_hover && !is_editing_ip) state.hover_tooltip = "Type the 4-letter room code or the IP shown in the host's lobby";
     ui_box(ip_bx, ip_by, ip_bx + ip_bw, ip_by + ip_bh, is_editing_ip ? make_color_rgb(32, 45, 68) : make_color_rgb(14, 18, 28), is_editing_ip ? C_AMBER : make_color_rgb(60, 85, 120), 6);
     
     var disp_ip = state.net_direct_ip_input;
     if (is_editing_ip && ((state.name_cursor_timer div 25) % 2 == 0)) disp_ip += "|";
     draw_set_color(c_white);
+    if (disp_ip == "" && !is_editing_ip) { draw_set_color(make_color_rgb(90, 110, 140)); disp_ip = "e.g. BTXV or 10.48.130.25"; }
     draw_text(ip_bx + 10, ip_by + ip_bh * 0.5, disp_ip);
     
     // Direct Connect Button
     var conn_w = 170;
     var conn_x = ip_bx + ip_bw + 12;
-    state.online_browser_direct_hover = ui_draw_button(conn_x, ip_by, conn_w, ip_bh, "CONNECT IP >>", true, false, mx, my);
+    state.online_browser_direct_hover = ui_draw_button(conn_x, ip_by, conn_w, ip_bh, "JOIN >>", true, false, mx, my);
     
     // -----------------------------------------------------------------
     // DISCOVERED ROOMS LIST / RADAR SECTION
@@ -1776,7 +1776,7 @@ function ui_draw_online_browser_screen(state, mx, my) {
         draw_set_color(make_color_rgb(140, 170, 205));
         draw_text(rad_cx, rad_cy + rad_r + 85, "No rooms detected yet on your local network.\nClick '+ CREATE PUBLIC ROOM' to host your own, or ask another player on the same Wi-Fi to create a room.");
         draw_set_color(make_color_rgb(110, 135, 165));
-        draw_text(rad_cx, rad_cy + rad_r + 160, "Can't see a friend's room?  Everyone needs the same game version (V2.3).  When Windows Firewall asks, tick BOTH Private and Public networks.\nStill nothing? School and work Wi-Fi often keeps devices apart - type the IP shown in the host's lobby into Direct IP above.");
+        draw_text(rad_cx, rad_cy + rad_r + 160, "School and work Wi-Fi blocks the beacons rooms send out. Ask the host for the 4-letter ROOM CODE in their lobby and type it in the Code / IP box above.\nAfter you've played together once, their rooms show up here automatically.  Everyone needs V2.3, and allow the game through Windows Firewall on Private AND Public networks.");
     } else {
         // Table Header
         var th_y = list_y + 12;
@@ -1873,14 +1873,15 @@ function ui_draw_online_lobby_screen(state, mx, my) {
     
     draw_set_color(make_color_rgb(140, 180, 215));
     var role_label = state.is_host ? "You are the host - launch when your squad is ready" : "Joined - waiting for the host to launch";
-    var ip_hint = state.is_host ? ((state.net_local_ip != "") ? ("Friends can join by IP: " + state.net_local_ip) : "Finding your IP... (or run 'ipconfig' in Command Prompt: IPv4 Address)") : ("Host: " + state.net_host_ip);
+    var my_code = network_room_code(state.net_local_ip);
+    var ip_hint = state.is_host ? ((state.net_local_ip != "") ? ("ROOM CODE: " + my_code + "   (IP " + state.net_local_ip + ")") : "Finding your IP... (or run 'ipconfig' in Command Prompt: IPv4 Address)") : ("Host: " + state.net_host_ip + ((network_room_code(state.net_host_ip) != "") ? ("   (room code " + network_room_code(state.net_host_ip) + ")") : ""));
     if (state.is_host && array_length(state.net_local_ips) > 1) ip_hint += "  (also " + state.net_local_ips[1] + ")";
     var hint_txt = role_label + "   |   " + ip_hint;
     draw_text(con_x + 30, con_y + 54, hint_txt);
     state.online_lobby_copy_hover = false;
     if (state.is_host && state.net_local_ip != "") {
-        state.online_lobby_copy_hover = ui_draw_button(con_x + 30 + string_width(hint_txt) + 16, con_y + 42, 120, 26, "COPY IP", true, false, mx, my);
-        if (state.online_lobby_copy_hover) state.hover_tooltip = "Copy " + state.net_local_ip + " so you can send it to your friends";
+        state.online_lobby_copy_hover = ui_draw_button(con_x + 30 + string_width(hint_txt) + 16, con_y + 42, 120, 26, "COPY", true, false, mx, my);
+        if (state.online_lobby_copy_hover) state.hover_tooltip = "Copy the room code and IP to send to your friends";
         draw_set_halign(fa_left); draw_set_valign(fa_middle);
     }
     if (state.net_status_message != "") {

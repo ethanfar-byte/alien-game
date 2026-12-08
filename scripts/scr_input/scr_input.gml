@@ -544,10 +544,10 @@ function input_screens(state, mx, my, clicked) {
 
         case "online_browser": {
             if (state.net_direct_ip_editing) {
-                state.net_direct_ip_input = input_text_field(39, "0123456789.abcdefABCDEF:localhst-");
+                state.net_direct_ip_input = input_text_field(39, "0123456789.:-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
                 if (keyboard_check_pressed(vk_enter)) {
                     state.net_direct_ip_editing = false;
-                    var ip = string_trim(state.net_direct_ip_input);
+                    var ip = network_direct_target(state, state.net_direct_ip_input);
                     if (ip != "") network_connect_to_room(state, ip, NET_PORT_TCP);
                     return;
                 }
@@ -571,7 +571,7 @@ function input_screens(state, mx, my, clicked) {
                     return;
                 }
                 if (state.online_browser_direct_hover) {
-                    var ip2 = string_trim(state.net_direct_ip_input);
+                    var ip2 = network_direct_target(state, state.net_direct_ip_input);
                     if (ip2 != "") network_connect_to_room(state, ip2, NET_PORT_TCP);
                     return;
                 }
@@ -601,8 +601,8 @@ function input_screens(state, mx, my, clicked) {
                 return;
             }
             if (clicked && state.is_host && (state[$ "online_lobby_copy_hover"] ?? false) && state.net_local_ip != "") {
-                clipboard_set_text(state.net_local_ip);
-                state.net_status_message = "Copied " + state.net_local_ip + " - paste it to your friends so they can use Direct IP.";
+                clipboard_set_text("Join my Alien Attack room: code " + network_room_code(state.net_local_ip) + " (or IP " + state.net_local_ip + ")");
+                state.net_status_message = "Copied the room code - send it to your friends.";
                 game_play_sfx("click");
                 return;
             }

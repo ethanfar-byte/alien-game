@@ -180,7 +180,7 @@ function autotest_scenario_netdiag() {
         network_start_browsing(st);
     }));
     array_push(s, autotest_step(90, function(st) {
-        autotest_log("after browse: blocks=" + string(variable_struct_get_names(st.net_scan_blocks)) + " queue=" + string(array_length(st.net_scan_queue)) + " local_ip=" + st.net_local_ip);
+        autotest_log("after browse: asked=" + string(st.net_scan_queue) + " local_ip=" + st.net_local_ip + " mcast_rx=" + string(st.net_udp_mcast_rx));
         autotest_finish();
     }));
     return s;
@@ -643,19 +643,36 @@ function autotest_scenario_net(is_host) {
         array_push(s, autotest_step(1, function(st) {
             var rm0 = (array_length(st.net_discovered_rooms) > 0) ? st.net_discovered_rooms[0] : undefined;
             autotest_check(!is_undefined(rm0) && rm0.direct && rm0.compatible, "room found by direct query with broadcasts blocked");
-            autotest_log("scan: " + string(array_length(st.net_scan_queue)) + " addresses, blocks " + string(variable_struct_get_names(st.net_scan_blocks)) + ", room at " + (is_undefined(rm0) ? "-" : rm0.ip));
+            autotest_log("asked " + string(st.net_scan_queue) + ", room at " + (is_undefined(rm0) ? "-" : rm0.ip) + ", multicast socket " + string(st.net_udp_mcast_rx));
             // Refresh clears the list and finds it again
             network_refresh_rooms(st);
-            autotest_check(array_length(st.net_discovered_rooms) == 0 && st.net_scan_pos == 0, "refresh restarts the search");
+            autotest_check(array_length(st.net_discovered_rooms) == 0, "refresh restarts the search");
         }));
         array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_discovered_rooms) > 0; }, 900));
         array_push(s, autotest_step(150, function(st) {
             autotest_check(array_length(st.net_discovered_rooms) == 1, "a found room stays listed once (kept alive by direct queries)");
             autotest_check(string_pos("127.", st.net_discovered_rooms[0].ip) != 1, "the room is listed with its Wi-Fi address, not 127.0.0.1");
             autotest_log("room listed at " + st.net_discovered_rooms[0].ip);
-            autotest_check(array_length(st.net_scan_queue) > 1 && st.net_scan_pos == array_length(st.net_scan_queue), "the whole neighbourhood was asked");
-            autotest_log("browser IPs: " + string(st.net_local_ips) + "  range " + network_scan_range(st));
+            autotest_check(array_length(st.net_scan_queue) <= 1 + NET_PEERS_MAX, "only this PC and remembered friends are asked - no network sweep");
+            autotest_log("browser IPs: " + string(st.net_local_ips) + "  multicast beacon heard: " + string(st.net_mcast_seen));
             autotest_check(st.net_local_ip != "", "own IP found from the broadcast echo without the name lookup");
+            // Room codes
+            autotest_check(network_room_code("10.48.130.25") == network_room_code("192.168.130.25") && string_length(network_room_code("10.48.130.25")) == 4, "room code is 4 letters from the last two numbers");
+            var code_ok = true;
+            var saved_ip = st.net_local_ip;
+            st.net_local_ip = "10.48.129.172";
+            var samples = ["10.48.0.1", "10.48.130.25", "10.48.255.254", "10.48.129.172"];
+            for (var k = 0; k < array_length(samples); k++) if (network_direct_target(st, string_lower(network_room_code(samples[k]))) != samples[k]) code_ok = false;
+            autotest_check(code_ok, "room codes (any case) turn back into the right IP");
+            autotest_check(network_direct_target(st, "10.48.7.7") == "10.48.7.7" && network_direct_target(st, "ZZZZ") == "", "full IPs pass through and impossible codes are refused");
+            st.net_local_ip = saved_ip;
+            // Remembered friends are asked directly (restore the real list afterwards)
+            var keep = []; array_copy(keep, 0, st.net_peers, 0, array_length(st.net_peers));
+            network_peers_remember(st, "10.9.8.7");
+            st.net_peers = network_peers_load();
+            network_scan_begin(st);
+            autotest_check(st.net_peers[0] == "10.9.8.7" && array_contains(st.net_scan_queue, "10.9.8.7"), "a remembered friend is saved and asked directly");
+            st.net_peers = keep; network_peers_save(st);
             // Now block UDP completely: the TCP probes must still find the room
             st.net_test_tcp_only = true;
             network_refresh_rooms(st);
@@ -666,7 +683,7 @@ function autotest_scenario_net(is_host) {
         }));
         array_push(s, autotest_step(420, function(st) {
             autotest_check(array_length(st.net_discovered_rooms) == 1, "TCP-found room stays listed (kept alive by probes)");
-            autotest_log("tcp probes in flight " + string(array_length(st.net_probes)) + ", progress " + string(network_scan_progress(st)));
+            autotest_log("tcp probes in flight " + string(array_length(st.net_probes)));
             st.net_test_tcp_only = false;
             st.net_test_drop_broadcast = false;
         }));
@@ -674,7 +691,13 @@ function autotest_scenario_net(is_host) {
         array_push(s, autotest_step(1, function(st) {
             var found = array_length(st.net_discovered_rooms) > 0;
             autotest_check(found, "room discovered via UDP broadcast");
-            if (found) network_connect_to_room(st, st.net_discovered_rooms[0].ip, st.net_discovered_rooms[0].port);
+            // Join with the room code the host shows, like a friend would
+            var code = found ? (st.net_discovered_rooms[0][$ "code"] ?? "") : "";
+            var target = network_direct_target(st, code);
+            autotest_log("joining with room code " + code + " -> " + target);
+            autotest_check(code != "" && target == st.net_discovered_rooms[0].ip, "the room's code points at the host");
+            if (target != "") network_connect_to_room(st, target, NET_PORT_TCP);
+            else if (found) network_connect_to_room(st, st.net_discovered_rooms[0].ip, st.net_discovered_rooms[0].port);
             else network_connect_to_room(st, "127.0.0.1", NET_PORT_TCP);
         }));
         array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_lobby_players) >= 2; }, 900));
