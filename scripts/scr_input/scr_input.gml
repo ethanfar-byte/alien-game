@@ -562,7 +562,7 @@ function input_screens(state, mx, my, clicked) {
                 }
                 state.net_direct_ip_editing = false;
                 if (state.online_browser_create_hover) { network_start_hosting(state); return; }
-                if (state.online_browser_refresh_hover) { state.net_discovered_rooms = []; game_play_sfx("click"); return; }
+                if (state.online_browser_refresh_hover) { network_refresh_rooms(state); game_play_sfx("click"); return; }
                 if (state.online_browser_edit_user_hover) { ui_transition_to(state, "online_username"); keyboard_string = state.net_username; game_play_sfx("click"); return; }
                 if (state.online_browser_back_hover) { network_cleanup_sockets(state); ui_transition_to(state, "title"); game_play_sfx("click"); return; }
                 if (state.online_browser_room_hover >= 0 && state.online_browser_room_hover < array_length(state.net_discovered_rooms)) {
@@ -577,7 +577,7 @@ function input_screens(state, mx, my, clicked) {
                 }
             }
             if (!state.net_direct_ip_editing) {
-                if (keyboard_check_pressed(ord("R"))) { state.net_discovered_rooms = []; game_play_sfx("click"); }
+                if (keyboard_check_pressed(ord("R"))) { network_refresh_rooms(state); game_play_sfx("click"); }
                 if (keyboard_check_pressed(ord("H"))) { network_start_hosting(state); return; }
                 if (keyboard_check_pressed(vk_escape)) { network_cleanup_sockets(state); ui_transition_to(state, "title"); game_play_sfx("click"); return; }
             }

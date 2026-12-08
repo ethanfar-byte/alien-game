@@ -613,9 +613,26 @@ function autotest_scenario_net(is_host) {
     } else {
         array_push(s, autotest_step(40, function(st) {
             st.net_username = "ClientBeta";
+            st.net_test_drop_broadcast = true; // like eduroam: broadcast beacons never arrive
             network_start_browsing(st);
         }));
         array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_discovered_rooms) > 0; }, 900));
+        array_push(s, autotest_step(1, function(st) {
+            var rm0 = (array_length(st.net_discovered_rooms) > 0) ? st.net_discovered_rooms[0] : undefined;
+            autotest_check(!is_undefined(rm0) && rm0.direct && rm0.compatible, "room found by direct query with broadcasts blocked");
+            autotest_log("scan: " + string(array_length(st.net_scan_queue)) + " addresses, blocks " + string(variable_struct_get_names(st.net_scan_blocks)) + ", room at " + (is_undefined(rm0) ? "-" : rm0.ip));
+            // Refresh clears the list and finds it again
+            network_refresh_rooms(st);
+            autotest_check(array_length(st.net_discovered_rooms) == 0 && st.net_scan_pos == 0, "refresh restarts the search");
+        }));
+        array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_discovered_rooms) > 0; }, 900));
+        array_push(s, autotest_step(150, function(st) {
+            autotest_check(array_length(st.net_discovered_rooms) == 1, "a found room stays listed once (kept alive by direct queries)");
+            autotest_check(string_pos("127.", st.net_discovered_rooms[0].ip) != 1, "the room is listed with its Wi-Fi address, not 127.0.0.1");
+            autotest_log("room listed at " + st.net_discovered_rooms[0].ip);
+            autotest_check(array_length(st.net_scan_queue) > 1 && st.net_scan_pos == array_length(st.net_scan_queue), "the whole neighbourhood was asked");
+            st.net_test_drop_broadcast = false;
+        }));
         array_push(s, shot("browser", 5));
         array_push(s, autotest_step(1, function(st) {
             var found = array_length(st.net_discovered_rooms) > 0;

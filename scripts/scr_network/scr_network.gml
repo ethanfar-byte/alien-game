@@ -8,11 +8,15 @@
 ///  - Visual/audio feedback (floating text, impacts, damage numbers, sounds) produced by the
 ///    simulation is queued as lightweight "fx" events and shipped with the next snapshot so
 ///    every screen sees and hears the same thing.
-///  - Room discovery uses UDP broadcast beacons; the game itself runs over TCP.
+///  - Room discovery: the host sends UDP broadcast beacons, and the room browser also asks every
+///    address around it directly (unicast "room_query"), because campus / enterprise Wi-Fi
+///    (eduroam etc.) drops broadcasts between devices. The game itself runs over TCP.
 
 #macro NET_PORT_TCP 6510
 #macro NET_PORT_UDP 6511
-#macro NET_PROTOCOL 6
+#macro NET_PORT_QUERY 6512   // hosts answer direct room queries here
+#macro NET_SCAN_PER_STEP 128 // room queries sent per frame while scanning
+#macro NET_PROTOCOL 7
 #macro NET_MAX_PLAYERS 4
 
 function network_init_manager(state) {
@@ -22,6 +26,14 @@ function network_init_manager(state) {
     state.net_client_socket = -1;
     state.net_udp_listener = -1;
     state.net_udp_broadcaster = -1;
+    state.net_udp_query = -1;       // host: answers direct room queries
+    state.net_udp_scanner = -1;     // browser: sends direct room queries
+    state.net_scan_queue = [];
+    state.net_scan_pos = 0;
+    state.net_scan_blocks = {};
+    state.net_scan_nonce = "";
+    state.net_scan_timer = 0;
+    state.net_room_id = "";
     state.net_clients = [];          // Host only: [ { socket, peer, joined, p_idx, name } ]
     state.net_lobby_players = [];    // Roster: [ { name, is_host, character_id, p_idx, ip, peer } ]
     state.net_discovered_rooms = [];
@@ -62,6 +74,10 @@ function network_cleanup_sockets(state) {
     if (state.net_client_socket >= 0) { network_destroy(state.net_client_socket); state.net_client_socket = -1; }
     if (state.net_udp_listener >= 0) { network_destroy(state.net_udp_listener); state.net_udp_listener = -1; }
     if (state.net_udp_broadcaster >= 0) { network_destroy(state.net_udp_broadcaster); state.net_udp_broadcaster = -1; }
+    if (state.net_udp_query >= 0) { network_destroy(state.net_udp_query); state.net_udp_query = -1; }
+    if (state.net_udp_scanner >= 0) { network_destroy(state.net_udp_scanner); state.net_udp_scanner = -1; }
+    state.net_scan_queue = [];
+    state.net_scan_pos = 0;
     state.net_clients = [];
     state.net_mode = "none";
     state.is_online = false;
@@ -94,6 +110,8 @@ function network_start_hosting(state) {
         return false;
     }
     state.net_udp_broadcaster = network_create_socket(network_socket_udp);
+    state.net_udp_query = network_create_server(network_socket_udp, NET_PORT_QUERY, NET_MAX_PLAYERS * 4); // -1 if busy: beacons still work
+    state.net_room_id = string(irandom(999999)) + "-" + string(current_time);
 
     state.net_mode = "host";
     state.is_online = true;
@@ -121,8 +139,62 @@ function network_start_browsing(state) {
     } else {
         state.net_status_message = "Scanning your local network for rooms...";
     }
+    network_scan_begin(state);
     ui_transition_to(state, "online_browser");
     return true;
+}
+
+/// @desc Browser: clears the room list and searches again
+function network_refresh_rooms(state) {
+    state.net_discovered_rooms = [];
+    network_scan_begin(state);
+}
+
+/// @desc Browser: starts asking every address around this PC whether it is hosting a room.
+/// Broadcast beacons are often dropped by campus / enterprise Wi-Fi; direct (unicast) queries get through.
+function network_scan_begin(state) {
+    if (state.net_udp_scanner < 0) state.net_udp_scanner = network_create_socket(network_socket_udp);
+    state.net_scan_queue = ["127.0.0.1"]; // a room hosted on this same PC
+    state.net_scan_pos = 0;
+    state.net_scan_blocks = {};
+    state.net_scan_timer = 0;
+    network_scan_add_subnet(state, network_guess_local_ip());
+    // Our own broadcast echoes back to our listener and tells us which address the Wi-Fi adapter has
+    state.net_scan_nonce = string(irandom(999999999));
+    if (state.net_udp_scanner >= 0) network_broadcast_udp(state.net_udp_scanner, NET_PORT_UDP, { type: "whoami", nonce: state.net_scan_nonce });
+}
+
+/// @desc Queues every address in the /22 around ip (this /24 first) for a room query
+function network_scan_add_subnet(state, ip) {
+    if (!is_string(ip) || string_count(".", ip) != 3) return;
+    if (string_pos("127.", ip) == 1 || string_pos("169.254.", ip) == 1 || string_pos("0.", ip) == 1) return;
+    var parts = string_split(ip, ".");
+    if (array_length(parts) != 4) return;
+    var a = real(parts[0]), b = real(parts[1]), c = real(parts[2]);
+    var c0 = c - (c mod 4);
+    var order = [c];
+    for (var k = c0; k < c0 + 4; k++) if (k != c) array_push(order, k);
+    for (var o = 0; o < array_length(order); o++) {
+        var key = string(a) + "." + string(b) + "." + string(order[o]);
+        if (variable_struct_exists(state.net_scan_blocks, key)) continue;
+        state.net_scan_blocks[$ key] = true;
+        for (var d = 1; d <= 254; d++) array_push(state.net_scan_queue, key + "." + string(d));
+    }
+}
+
+/// @desc The room details a host announces (broadcast beacon or direct answer)
+function network_room_info(state, reply = false) {
+    return {
+        type: "room_beacon",
+        reply: reply, // true when answering a direct query
+        protocol: NET_PROTOCOL,
+        room_id: state.net_room_id,
+        room_name: state.net_username + "'s Outpost",
+        host_name: state.net_username,
+        players: array_length(state.net_lobby_players),
+        max_players: NET_MAX_PLAYERS,
+        port: NET_PORT_TCP
+    };
 }
 
 function network_connect_to_room(state, target_ip, target_port = NET_PORT_TCP) {
@@ -193,6 +265,17 @@ function network_broadcast_udp(sock, port, struct_data) {
     return true;
 }
 
+/// @desc One JSON datagram to one address
+function network_send_udp_json(sock, ip, port, struct_data) {
+    if (sock < 0) return false;
+    var json_str = json_stringify(struct_data);
+    var buf = buffer_create(string_byte_length(json_str) + 1, buffer_fixed, 1);
+    buffer_write(buf, buffer_string, json_str);
+    var res = network_send_udp(sock, ip, port, buf, buffer_tell(buf));
+    buffer_delete(buf);
+    return (res >= 0);
+}
+
 function network_broadcast_to_all_clients(state, struct_data, exclude_socket = -1) {
     if (!state.is_host) return;
     // Serialize once, send to everyone
@@ -242,19 +325,33 @@ function network_step_update(state) {
         state.net_broadcast_timer++;
         if (state.net_broadcast_timer >= 30 && state.net_udp_broadcaster >= 0) {
             state.net_broadcast_timer = 0;
-            network_broadcast_udp(state.net_udp_broadcaster, NET_PORT_UDP, {
-                type: "room_beacon",
-                protocol: NET_PROTOCOL,
-                room_name: state.net_username + "'s Outpost",
-                host_name: state.net_username,
-                players: array_length(state.net_lobby_players),
-                max_players: NET_MAX_PLAYERS,
-                port: NET_PORT_TCP
-            });
+            network_broadcast_udp(state.net_udp_broadcaster, NET_PORT_UDP, network_room_info(state));
         }
     }
 
-    // Browser: prune rooms that stopped beaconing
+    // Browser: ask the addresses around us directly, then keep asking the rooms we found
+    if (state.screen == "online_browser" && state.net_udp_scanner >= 0) {
+        if (state.net_scan_pos < array_length(state.net_scan_queue)) {
+            var q = json_stringify({ type: "room_query", protocol: NET_PROTOCOL });
+            var qb = buffer_create(string_byte_length(q) + 1, buffer_fixed, 1);
+            buffer_write(qb, buffer_string, q);
+            var qn = min(array_length(state.net_scan_queue), state.net_scan_pos + NET_SCAN_PER_STEP);
+            while (state.net_scan_pos < qn) {
+                network_send_udp(state.net_udp_scanner, state.net_scan_queue[state.net_scan_pos], NET_PORT_QUERY, qb, buffer_tell(qb));
+                state.net_scan_pos++;
+            }
+            buffer_delete(qb);
+        }
+        state.net_scan_timer++;
+        if (state.net_scan_timer >= 45) {
+            state.net_scan_timer = 0;
+            for (var kr = 0; kr < array_length(state.net_discovered_rooms); kr++) {
+                network_send_udp_json(state.net_udp_scanner, state.net_discovered_rooms[kr].ip, NET_PORT_QUERY, { type: "room_query", protocol: NET_PROTOCOL });
+            }
+        }
+    }
+
+    // Browser: prune rooms that stopped answering
     if (state.screen == "online_browser") {
         for (var r = array_length(state.net_discovered_rooms) - 1; r >= 0; r--) {
             if (current_time - state.net_discovered_rooms[r].last_seen > 4000) {
@@ -296,6 +393,7 @@ function network_handle_async(state, load_map) {
     var net_type = load_map[? "type"];
     var sock_id = load_map[? "id"];
     var ip_from = load_map[? "ip"] ?? "127.0.0.1";
+    var port_from = load_map[? "port"] ?? NET_PORT_UDP;
 
     switch (net_type) {
         case network_type_connect: {
@@ -328,6 +426,18 @@ function network_handle_async(state, load_map) {
             var msg = undefined;
             try { msg = json_parse(raw_str); } catch (e) { break; }
             if (!is_struct(msg) || !variable_struct_exists(msg, "type")) break;
+
+            // Room discovery datagrams
+            if (msg.type == "room_query") {
+                if (state.net_mode == "host" && state.screen == "online_lobby" && state.net_udp_query >= 0) {
+                    network_send_udp_json(state.net_udp_query, ip_from, port_from, network_room_info(state, true));
+                }
+                break;
+            }
+            if (msg.type == "whoami") {
+                if (state.screen == "online_browser" && string(msg[$ "nonce"] ?? "") == state.net_scan_nonce) network_scan_add_subnet(state, ip_from);
+                break;
+            }
 
             if (state.is_host) network_host_on_message(state, sock_id, ip_from, msg);
             else network_client_on_message(state, sock_id, ip_from, msg);
@@ -490,20 +600,27 @@ function network_client_on_message(state, sock, ip_from, msg) {
     if (t == "room_beacon") {
         if (state.screen != "online_browser") return;
         var proto = msg[$ "protocol"] ?? 0;
+        var rid = string(msg[$ "room_id"] ?? "");
+        var direct = msg[$ "reply"] ?? false;
+        if (!direct && (state[$ "net_test_drop_broadcast"] ?? false)) return; // autotest: behave like campus Wi-Fi
         var found = false;
         for (var r = 0; r < array_length(state.net_discovered_rooms); r++) {
             var rm = state.net_discovered_rooms[r];
-            if (rm.ip == ip_from && rm.port == msg.port) {
+            var same = (rid != "") ? (rm.room_id == rid) : (rm.ip == ip_from && rm.port == msg.port);
+            if (same) {
+                // The same room can answer from 127.0.0.1 and from its Wi-Fi address: friends need the Wi-Fi one
+                if (string_pos("127.", rm.ip) == 1 && string_pos("127.", ip_from) != 1) rm.ip = ip_from;
                 rm.room_name = msg.room_name; rm.host_name = msg.host_name;
                 rm.players = msg.players; rm.max_players = msg.max_players;
                 rm.last_seen = current_time; rm.compatible = (proto == NET_PROTOCOL);
+                rm.direct = rm.direct || direct;
                 found = true;
                 break;
             }
         }
         if (!found) {
             array_push(state.net_discovered_rooms, {
-                ip: ip_from, port: msg.port, room_name: msg.room_name, host_name: msg.host_name,
+                ip: ip_from, port: msg.port, room_id: rid, direct: direct, room_name: msg.room_name, host_name: msg.host_name,
                 players: msg.players, max_players: msg.max_players, last_seen: current_time, compatible: (proto == NET_PROTOCOL)
             });
             game_play_sfx("hover", 0.6);
