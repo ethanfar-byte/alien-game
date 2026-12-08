@@ -600,6 +600,12 @@ function input_screens(state, mx, my, clicked) {
                 game_play_sfx("click");
                 return;
             }
+            if (clicked && state.is_host && (state[$ "online_lobby_copy_hover"] ?? false) && state.net_local_ip != "") {
+                clipboard_set_text(state.net_local_ip);
+                state.net_status_message = "Copied " + state.net_local_ip + " - paste it to your friends so they can use Direct IP.";
+                game_play_sfx("click");
+                return;
+            }
             if ((clicked && state.online_lobby_leave_hover) || keyboard_check_pressed(vk_escape)) {
                 game_play_sfx("click");
                 network_leave_room(state);

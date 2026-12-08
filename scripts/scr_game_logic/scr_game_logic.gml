@@ -396,6 +396,7 @@ state.lane_pos = {};
     state.online_browser_edit_user_hover = false;
     state.online_browser_room_hover = -1;
     state.online_lobby_leave_hover = false;
+    state.online_lobby_copy_hover = false;
     state.online_lobby_start_hover = false;
     state.online_lobby_prev_hover = false;
     state.online_lobby_next_hover = false;

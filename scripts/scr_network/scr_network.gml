@@ -10,13 +10,17 @@
 ///    every screen sees and hears the same thing.
 ///  - Room discovery: the host sends UDP broadcast beacons, and the room browser also asks every
 ///    address around it directly (unicast "room_query"), because campus / enterprise Wi-Fi
-///    (eduroam etc.) drops broadcasts between devices. The game itself runs over TCP.
+///    (eduroam etc.) drops broadcasts between devices. If UDP is blocked too (network policy or
+///    firewall), the browser also tries a quick TCP connection to each address - the same kind of
+///    connection "Direct IP" uses. The game itself runs over TCP.
 
 #macro NET_PORT_TCP 6510
 #macro NET_PORT_UDP 6511
 #macro NET_PORT_QUERY 6512   // hosts answer direct room queries here
 #macro NET_SCAN_PER_STEP 128 // room queries sent per frame while scanning
-#macro NET_PROTOCOL 7
+#macro NET_PROBE_MAX 64       // TCP room probes in flight at once
+#macro NET_PROBE_TIMEOUT 1500 // ms before an unanswered TCP probe is dropped
+#macro NET_PROTOCOL 8
 #macro NET_MAX_PLAYERS 4
 
 function network_init_manager(state) {
@@ -31,7 +35,12 @@ function network_init_manager(state) {
     state.net_scan_queue = [];
     state.net_scan_pos = 0;
     state.net_scan_blocks = {};
-    state.net_scan_nonce = "";
+    state.net_whoami_nonce = "";
+    state.net_whoami_timer = 0;
+    state.net_local_ips = [];
+    state.net_probes = [];          // browser: TCP room probes in flight [{ sock, ip, t0, sent }]
+    state.net_probe_pos = 0;
+    state.net_probe_timer = 0;
     state.net_scan_timer = 0;
     state.net_room_id = "";
     state.net_clients = [];          // Host only: [ { socket, peer, joined, p_idx, name } ]
@@ -78,6 +87,7 @@ function network_cleanup_sockets(state) {
     if (state.net_udp_scanner >= 0) { network_destroy(state.net_udp_scanner); state.net_udp_scanner = -1; }
     state.net_scan_queue = [];
     state.net_scan_pos = 0;
+    network_probes_clear(state);
     state.net_clients = [];
     state.net_mode = "none";
     state.is_online = false;
@@ -91,8 +101,62 @@ function network_guess_local_ip() {
     var host = environment_get_variable("COMPUTERNAME");
     if (host == "") return "";
     var ip = network_resolve(host);
-    if (is_string(ip) && string_count(".", ip) == 3 && string_pos("127.", ip) != 1) return ip;
-    return "";
+    return network_valid_lan_ip(ip) ? ip : "";
+}
+
+/// @desc A usable IPv4 address on the local network (not loopback, link-local or broadcast)
+function network_valid_lan_ip(ip) {
+    if (!is_string(ip) || string_count(".", ip) != 3 || string_count(":", ip) > 0) return false;
+    var parts = string_split(ip, ".");
+    if (array_length(parts) != 4) return false;
+    for (var i = 0; i < 4; i++) {
+        if (string_length(parts[i]) == 0 || string_length(string_digits(parts[i])) != string_length(parts[i])) return false;
+        if (real(parts[i]) > 255) return false;
+    }
+    var a = real(parts[0]), b = real(parts[1]);
+    if (a == 0 || a == 127 || a >= 224 || (a == 169 && b == 254)) return false;
+    return true;
+}
+
+/// @desc Starts finding this PC's own address. Looking up the PC's name works on most machines;
+/// as a fallback the game broadcasts a "whoami" and reads the sender address of its own echo.
+function network_local_ip_begin(state) {
+    state.net_local_ips = [];
+    state.net_local_ip = "";
+    if (!(state[$ "net_test_no_resolve"] ?? false)) network_note_local_ip(state, network_guess_local_ip());
+    state.net_whoami_nonce = string(irandom(999999999));
+    state.net_whoami_timer = 0;
+    network_whoami_send(state);
+}
+
+function network_whoami_send(state) {
+    var msg = { type: "whoami", nonce: state.net_whoami_nonce };
+    if (state.net_mode == "host") {
+        if (state.net_udp_broadcaster >= 0 && state.net_udp_query >= 0) network_broadcast_udp(state.net_udp_broadcaster, NET_PORT_QUERY, msg);
+    } else if (state.net_udp_scanner >= 0 && state.net_udp_listener >= 0) {
+        network_broadcast_udp(state.net_udp_scanner, NET_PORT_UDP, msg);
+    }
+}
+
+/// @desc Records one of this PC's addresses: shown to the host's friends, and searched around by the browser
+function network_note_local_ip(state, ip) {
+    if (!network_valid_lan_ip(ip)) return;
+    for (var i = 0; i < array_length(state.net_local_ips); i++) if (state.net_local_ips[i] == ip) return;
+    array_push(state.net_local_ips, ip);
+    if (state.net_local_ip == "") state.net_local_ip = ip;
+    if (state.net_mode == "host") {
+        if (array_length(state.net_lobby_players) > 0 && state.net_lobby_players[0].ip == "127.0.0.1") {
+            state.net_lobby_players[0].ip = state.net_local_ip;
+            network_broadcast_lobby(state);
+        }
+    } else {
+        network_scan_add_subnet(state, ip);
+        // Most friends share the first three numbers of your address: start the Direct IP box with them
+        if (state.net_direct_ip_input == "127.0.0.1" || state.net_direct_ip_input == "") {
+            var parts = string_split(ip, ".");
+            state.net_direct_ip_input = parts[0] + "." + parts[1] + "." + parts[2] + ".";
+        }
+    }
 }
 
 // =============================================================================
@@ -102,7 +166,7 @@ function network_start_hosting(state) {
     network_cleanup_sockets(state);
     network_configure();
 
-    state.net_server_socket = network_create_server(network_socket_tcp, NET_PORT_TCP, NET_MAX_PLAYERS);
+    state.net_server_socket = network_create_server(network_socket_tcp, NET_PORT_TCP, NET_MAX_PLAYERS + 24); // extra room for short-lived discovery probes; the lobby still caps at 4
     if (state.net_server_socket < 0) {
         state.net_error_message = "Couldn't open port " + string(NET_PORT_TCP) + " - is another copy of the game already hosting?";
         state.net_error_timer = 240;
@@ -119,10 +183,10 @@ function network_start_hosting(state) {
     state.net_my_player_idx = 0;
     state.net_my_peer = 0;
     state.net_next_peer = 1;
-    state.net_local_ip = network_guess_local_ip();
     state.net_lobby_players = [
-        { name: state.net_username, is_host: true, character_id: "default", p_idx: 0, ip: (state.net_local_ip != "" ? state.net_local_ip : "127.0.0.1"), peer: 0 }
+        { name: state.net_username, is_host: true, character_id: "default", p_idx: 0, ip: "127.0.0.1", peer: 0 }
     ];
+    network_local_ip_begin(state);
     state.net_broadcast_timer = 999; // beacon immediately
     ui_transition_to(state, "online_lobby");
     game_play_sfx("click");
@@ -135,7 +199,7 @@ function network_start_browsing(state) {
     state.net_discovered_rooms = [];
     state.net_udp_listener = network_create_server(network_socket_udp, NET_PORT_UDP, 10);
     if (state.net_udp_listener < 0) {
-        state.net_status_message = "Room auto-discovery unavailable (UDP " + string(NET_PORT_UDP) + " busy). Use Direct IP.";
+        state.net_status_message = "UDP " + string(NET_PORT_UDP) + " is busy (another copy of the game?) - searching over TCP only.";
     } else {
         state.net_status_message = "Scanning your local network for rooms...";
     }
@@ -154,14 +218,54 @@ function network_refresh_rooms(state) {
 /// Broadcast beacons are often dropped by campus / enterprise Wi-Fi; direct (unicast) queries get through.
 function network_scan_begin(state) {
     if (state.net_udp_scanner < 0) state.net_udp_scanner = network_create_socket(network_socket_udp);
+    network_probes_clear(state);
     state.net_scan_queue = ["127.0.0.1"]; // a room hosted on this same PC
     state.net_scan_pos = 0;
+    state.net_probe_pos = 0;
+    state.net_probe_timer = 0;
     state.net_scan_blocks = {};
     state.net_scan_timer = 0;
-    network_scan_add_subnet(state, network_guess_local_ip());
-    // Our own broadcast echoes back to our listener and tells us which address the Wi-Fi adapter has
-    state.net_scan_nonce = string(irandom(999999999));
-    if (state.net_udp_scanner >= 0) network_broadcast_udp(state.net_udp_scanner, NET_PORT_UDP, { type: "whoami", nonce: state.net_scan_nonce });
+    network_local_ip_begin(state); // each address found queues its neighbourhood
+}
+
+/// @desc 0..1 progress of the current search (UDP queries and TCP probes)
+function network_scan_progress(state) {
+    var n = array_length(state.net_scan_queue);
+    if (n <= 1) return 1;
+    return (state.net_scan_pos + state.net_probe_pos) / (2 * n);
+}
+
+/// @desc First and last address being searched, for the browser
+function network_scan_range(state) {
+    var keys = variable_struct_get_names(state.net_scan_blocks);
+    if (array_length(keys) == 0) return "";
+    array_sort(keys, function(a, b) { return real(string_split(a, ".")[2]) - real(string_split(b, ".")[2]); });
+    return keys[0] + ".1 - " + keys[array_length(keys) - 1] + ".254";
+}
+
+// TCP probes: connect to the room port, ask for the room details, hang up
+function network_probe_start(state, ip) {
+    var sock = network_create_socket(network_socket_tcp);
+    if (sock < 0) return false;
+    if (network_connect_async(sock, ip, NET_PORT_TCP) < 0) { network_destroy(sock); return false; }
+    array_push(state.net_probes, { sock: sock, ip: ip, t0: current_time, sent: false });
+    return true;
+}
+
+function network_probe_find(state, sock) {
+    for (var i = 0; i < array_length(state.net_probes); i++) if (state.net_probes[i].sock == sock) return i;
+    return -1;
+}
+
+function network_probe_close(state, idx) {
+    network_destroy(state.net_probes[idx].sock);
+    array_delete(state.net_probes, idx, 1);
+}
+
+function network_probes_clear(state) {
+    if (!is_array(state[$ "net_probes"])) { state.net_probes = []; return; }
+    for (var i = array_length(state.net_probes) - 1; i >= 0; i--) network_destroy(state.net_probes[i].sock);
+    state.net_probes = [];
 }
 
 /// @desc Queues every address in the /22 around ip (this /24 first) for a room query
@@ -225,7 +329,8 @@ function network_connect_to_room(state, target_ip, target_port = NET_PORT_TCP) {
     network_send_json(state.net_client_socket, {
         type: "join_request",
         protocol: NET_PROTOCOL,
-        username: state.net_username
+        username: state.net_username,
+        host_ip: target_ip // lets a host that couldn't detect its own address show it to the others
     });
     ui_transition_to(state, "online_lobby");
     game_play_sfx("click");
@@ -322,6 +427,10 @@ function network_step_update(state) {
 
     // Host: UDP room beacon (~2x per second) while in the lobby
     if (state.net_mode == "host" && state.screen == "online_lobby") {
+        if (array_length(state.net_local_ips) == 0) {
+            state.net_whoami_timer++;
+            if (state.net_whoami_timer >= 90) { state.net_whoami_timer = 0; network_whoami_send(state); }
+        }
         state.net_broadcast_timer++;
         if (state.net_broadcast_timer >= 30 && state.net_udp_broadcaster >= 0) {
             state.net_broadcast_timer = 0;
@@ -342,6 +451,30 @@ function network_step_update(state) {
             }
             buffer_delete(qb);
         }
+        // TCP probes over the same addresses, a few at a time
+        for (var probe_i = array_length(state.net_probes) - 1; probe_i >= 0; probe_i--) {
+            if (current_time - state.net_probes[probe_i].t0 > NET_PROBE_TIMEOUT) network_probe_close(state, probe_i);
+        }
+        while (array_length(state.net_probes) < NET_PROBE_MAX && state.net_probe_pos < array_length(state.net_scan_queue)) {
+            network_probe_start(state, state.net_scan_queue[state.net_probe_pos]);
+            state.net_probe_pos++;
+        }
+        // Keep asking until our own address is known
+        if (array_length(state.net_local_ips) == 0) {
+            state.net_whoami_timer++;
+            if (state.net_whoami_timer >= 90) { state.net_whoami_timer = 0; network_whoami_send(state); }
+        }
+        // Rooms found by a TCP probe are kept alive the same way
+        state.net_probe_timer++;
+        if (state.net_probe_timer >= 120) {
+            state.net_probe_timer = 0;
+            for (var kp = 0; kp < array_length(state.net_discovered_rooms); kp++) {
+                var kip = state.net_discovered_rooms[kp].ip;
+                var busy = false;
+                for (var q2 = 0; q2 < array_length(state.net_probes); q2++) if (state.net_probes[q2].ip == kip) busy = true;
+                if (!busy) network_probe_start(state, kip);
+            }
+        }
         state.net_scan_timer++;
         if (state.net_scan_timer >= 45) {
             state.net_scan_timer = 0;
@@ -354,7 +487,7 @@ function network_step_update(state) {
     // Browser: prune rooms that stopped answering
     if (state.screen == "online_browser") {
         for (var r = array_length(state.net_discovered_rooms) - 1; r >= 0; r--) {
-            if (current_time - state.net_discovered_rooms[r].last_seen > 4000) {
+            if (current_time - state.net_discovered_rooms[r].last_seen > 6000) {
                 array_delete(state.net_discovered_rooms, r, 1);
             }
         }
@@ -408,8 +541,24 @@ function network_handle_async(state, load_map) {
             break;
         }
 
+        case network_type_non_blocking_connect: {
+            var pidx = network_probe_find(state, sock_id);
+            if (pidx < 0) break;
+            if ((load_map[? "succeeded"] ?? 0) == 1) {
+                network_send_json(sock_id, { type: "room_query", protocol: NET_PROTOCOL });
+                state.net_probes[pidx].sent = true;
+                state.net_probes[pidx].t0 = current_time;
+            } else {
+                network_probe_close(state, pidx);
+            }
+            break;
+        }
+
         case network_type_disconnect: {
             var dis_socket = load_map[? "socket"];
+            var dprobe = network_probe_find(state, dis_socket);
+            if (dprobe < 0) dprobe = network_probe_find(state, sock_id);
+            if (dprobe >= 0) { network_probe_close(state, dprobe); break; }
             if (state.is_host) {
                 network_host_on_client_lost(state, dis_socket);
             } else if (state.net_mode == "client") {
@@ -429,13 +578,23 @@ function network_handle_async(state, load_map) {
 
             // Room discovery datagrams
             if (msg.type == "room_query") {
-                if (state.net_mode == "host" && state.screen == "online_lobby" && state.net_udp_query >= 0) {
-                    network_send_udp_json(state.net_udp_query, ip_from, port_from, network_room_info(state, true));
+                if (state.net_mode == "host" && state.screen == "online_lobby") {
+                    if (sock_id == state.net_udp_query) network_send_udp_json(state.net_udp_query, ip_from, port_from, network_room_info(state, true));
+                    else network_send_json(sock_id, network_room_info(state, true)); // asked over a TCP probe
                 }
                 break;
             }
             if (msg.type == "whoami") {
-                if (state.screen == "online_browser" && string(msg[$ "nonce"] ?? "") == state.net_scan_nonce) network_scan_add_subnet(state, ip_from);
+                if (string(msg[$ "nonce"] ?? "") == state.net_whoami_nonce) network_note_local_ip(state, ip_from);
+                break;
+            }
+            var from_probe = network_probe_find(state, sock_id);
+            if (from_probe >= 0) {
+                if (msg.type == "room_beacon") network_client_on_message(state, sock_id, ip_from, msg);
+                if (msg.type == "room_beacon" || msg.type == "join_reject") {
+                    from_probe = network_probe_find(state, sock_id);
+                    if (from_probe >= 0) network_probe_close(state, from_probe);
+                }
                 break;
             }
 
@@ -543,6 +702,7 @@ function network_host_on_message(state, sock, ip_from, msg) {
         }
         cl.joined = true;
         cl.name = nm;
+        network_note_local_ip(state, string(msg[$ "host_ip"] ?? ""));
         array_push(state.net_lobby_players, { name: nm, is_host: false, character_id: "default", p_idx: array_length(state.net_lobby_players), ip: ip_from, peer: cl.peer });
         network_send_json(sock, { type: "join_accept", peer: cl.peer, lobby: state.net_lobby_players, host_name: state.net_username });
         network_broadcast_lobby(state);
@@ -603,6 +763,7 @@ function network_client_on_message(state, sock, ip_from, msg) {
         var rid = string(msg[$ "room_id"] ?? "");
         var direct = msg[$ "reply"] ?? false;
         if (!direct && (state[$ "net_test_drop_broadcast"] ?? false)) return; // autotest: behave like campus Wi-Fi
+        if ((state[$ "net_test_tcp_only"] ?? false) && network_probe_find(state, sock) < 0) return; // autotest: UDP blocked entirely
         var found = false;
         for (var r = 0; r < array_length(state.net_discovered_rooms); r++) {
             var rm = state.net_discovered_rooms[r];

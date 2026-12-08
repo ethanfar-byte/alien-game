@@ -1,4 +1,4 @@
-# Alien Attack (v2.2)
+# Alien Attack (v2.3)
 
 A tactical co-op sci-fi defense game built in GameMaker. Hold the outpost for 20 days: gather resources, trade for gold, buy weapon blueprints, forge them onto your four towers, and survive the alien waves that hit the walls at the end of every day.
 
@@ -6,7 +6,7 @@ A tactical co-op sci-fi defense game built in GameMaker. Hold the outpost for 20
 
 ## Quick Play (Downloadable Build)
 
-1. Download **[`Alien_Attack_v2.2_Windows.zip`](./Alien_Attack_v2.2_Windows.zip)**.
+1. Download **[`Alien_Attack_v2.3_Windows.zip`](./Alien_Attack_v2.3_Windows.zip)**.
 2. Extract it anywhere.
 3. Run **`Alien Attack.exe`**.
 
@@ -50,10 +50,11 @@ In the defense view: `1`–`4` arm a weapon, click an alien to fire, `Space` end
 
 ## Multiplayer (Local Network, 2–4 Players)
 
-- **Host:** Play on LAN → Create Room. Your IP is shown in the lobby header.
+- **Host:** Play on LAN → Create Room. Your IP is shown in the lobby header — click **COPY IP** to send it to friends.
 - **Join:** Play on LAN → rooms on the same Wi-Fi appear automatically, or click the Direct IP box, type the host's IP and press Enter.
 - The host runs the game simulation; everyone else sends their actions to the host and receives live state updates, so every screen stays in sync. Each player controls only their own operative. If someone disconnects mid-mission, their operative stands by so the squad isn't blocked.
-- Ports: TCP 6510 (game), UDP 6511 (room discovery). Allow the game through Windows Firewall when prompted.
+- Ports: TCP 6510 (game), UDP 6511–6512 (room discovery). When Windows Firewall asks, allow **both Private and Public** networks — school and public Wi-Fi count as Public.
+- Room search asks every address near yours (over UDP and TCP), so it works on most Wi-Fi that blocks broadcasts. Everyone must run the same version. If a room still doesn't show up, use Direct IP — some school/work networks stop devices talking to each other entirely.
 
 ## Roles
 

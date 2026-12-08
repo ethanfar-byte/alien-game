@@ -1260,7 +1260,7 @@ function ui_draw_title_screen(state, mx, my) {
     draw_set_color(C_FAINT);
     draw_text(kx, 1030, "Fullscreen");
     draw_set_halign(fa_right);
-    draw_text(1890, 1030, "V2.2  -  LAN ports TCP 6510 / UDP 6511");
+    draw_text(1890, 1030, "V2.3  -  LAN ports TCP 6510 / UDP 6511-6512");
 
     // Credits (top right)
     var credits = ["Ethan Farrell", "Owen McCracken", "Joshua Gallo"];
@@ -1664,7 +1664,9 @@ function ui_draw_online_browser_screen(state, mx, my) {
     draw_set_color(make_color_rgb(0, 229, 255));
     ui_text_scaled(con_x + 30, con_y + 32, "LOCAL WI-FI MULTIPLAYER // PUBLIC ROOM BROWSER", 1.35);
     draw_set_color(make_color_rgb(140, 180, 215));
-    draw_text(con_x + 30, con_y + 54, "Auto-discovering defense outpost rooms beaconing on local Wi-Fi subnet (UDP 6511 / TCP 6510).");
+    var scan_rng = network_scan_range(state);
+    var my_ip_txt = (state.net_local_ip != "") ? ("Your IP: " + state.net_local_ip) : "Your IP: detecting...";
+    draw_text(con_x + 30, con_y + 54, my_ip_txt + "   |   " + ((scan_rng != "") ? ("Searching " + scan_rng) : "Searching this PC and Wi-Fi broadcasts") + "   (TCP 6510 / UDP 6511-6512)");
     
     // User Identity & Status Strip
     draw_set_halign(fa_right);
@@ -1677,7 +1679,8 @@ function ui_draw_online_browser_screen(state, mx, my) {
     draw_circle(con_x + con_w - 250, con_y + 54, 5, false);
     draw_set_color(make_color_rgb(160, 220, 180));
     draw_set_halign(fa_left);
-    draw_text(con_x + con_w - 238, con_y + 54, (state.net_udp_listener >= 0) ? "Scanning for rooms..." : "Auto-discovery offline");
+    var scan_pct = network_scan_progress(state);
+    draw_text(con_x + con_w - 238, con_y + 54, (scan_pct < 1) ? ("Scanning... " + string(floor(scan_pct * 100)) + "%") : "Scan done - listening");
     
     // -----------------------------------------------------------------
     // ACTION CONTROLS ROW
@@ -1772,6 +1775,8 @@ function ui_draw_online_browser_screen(state, mx, my) {
         ui_text_scaled(rad_cx, rad_cy + rad_r + 45, "SCANNING LOCAL WI-FI SUBNET FOR DEFENSE ROOMS...", 1.25);
         draw_set_color(make_color_rgb(140, 170, 205));
         draw_text(rad_cx, rad_cy + rad_r + 85, "No rooms detected yet on your local network.\nClick '+ CREATE PUBLIC ROOM' to host your own, or ask another player on the same Wi-Fi to create a room.");
+        draw_set_color(make_color_rgb(110, 135, 165));
+        draw_text(rad_cx, rad_cy + rad_r + 160, "Can't see a friend's room?  Everyone needs the same game version (V2.3).  When Windows Firewall asks, tick BOTH Private and Public networks.\nStill nothing? School and work Wi-Fi often keeps devices apart - type the IP shown in the host's lobby into Direct IP above.");
     } else {
         // Table Header
         var th_y = list_y + 12;
@@ -1868,8 +1873,16 @@ function ui_draw_online_lobby_screen(state, mx, my) {
     
     draw_set_color(make_color_rgb(140, 180, 215));
     var role_label = state.is_host ? "You are the host - launch when your squad is ready" : "Joined - waiting for the host to launch";
-    var ip_hint = state.is_host ? ((state.net_local_ip != "") ? ("Friends can join by IP: " + state.net_local_ip) : "Friends on your Wi-Fi will see this room automatically") : ("Host: " + state.net_host_ip);
-    draw_text(con_x + 30, con_y + 54, role_label + "   |   " + ip_hint);
+    var ip_hint = state.is_host ? ((state.net_local_ip != "") ? ("Friends can join by IP: " + state.net_local_ip) : "Finding your IP... (or run 'ipconfig' in Command Prompt: IPv4 Address)") : ("Host: " + state.net_host_ip);
+    if (state.is_host && array_length(state.net_local_ips) > 1) ip_hint += "  (also " + state.net_local_ips[1] + ")";
+    var hint_txt = role_label + "   |   " + ip_hint;
+    draw_text(con_x + 30, con_y + 54, hint_txt);
+    state.online_lobby_copy_hover = false;
+    if (state.is_host && state.net_local_ip != "") {
+        state.online_lobby_copy_hover = ui_draw_button(con_x + 30 + string_width(hint_txt) + 16, con_y + 42, 120, 26, "COPY IP", true, false, mx, my);
+        if (state.online_lobby_copy_hover) state.hover_tooltip = "Copy " + state.net_local_ip + " so you can send it to your friends";
+        draw_set_halign(fa_left); draw_set_valign(fa_middle);
+    }
     if (state.net_status_message != "") {
         draw_set_halign(fa_right);
         draw_set_color(C_FAINT);

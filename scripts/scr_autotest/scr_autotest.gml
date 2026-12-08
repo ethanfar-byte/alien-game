@@ -161,6 +161,7 @@ function autotest_build_scenario(name) {
         case "balance":    s = autotest_scenario_balance(); break;
         case "balance_trace": s = autotest_scenario_balance_trace(); break;
         case "net_client": s = autotest_scenario_net(false); break;
+        case "netdiag":    s = autotest_scenario_netdiag(); break;
         default:
             autotest_log("Unknown scenario " + name);
             array_push(s, autotest_step(5, function(st) { autotest_finish(); }));
@@ -170,6 +171,21 @@ function autotest_build_scenario(name) {
 
 /// @desc Visits every screen and modal and captures screenshots.
 /// Convention: a step either changes state OR captures a shot; captures come after a settle wait.
+/// @desc Logs how this PC's own address is detected (no pass/fail)
+function autotest_scenario_netdiag() {
+    var s = [];
+    array_push(s, autotest_step(5, function(st) {
+        var hn = environment_get_variable("COMPUTERNAME");
+        autotest_log("COMPUTERNAME=" + hn + " resolve=" + string(network_resolve(hn)) + " guess=" + network_guess_local_ip());
+        network_start_browsing(st);
+    }));
+    array_push(s, autotest_step(90, function(st) {
+        autotest_log("after browse: blocks=" + string(variable_struct_get_names(st.net_scan_blocks)) + " queue=" + string(array_length(st.net_scan_queue)) + " local_ip=" + st.net_local_ip);
+        autotest_finish();
+    }));
+    return s;
+}
+
 /// @desc Clean screenshots for presentations: title art without the menu, and a busy mid-game board
 function autotest_scenario_showcase() {
     var s = [];
@@ -518,9 +534,15 @@ function autotest_scenario_net(is_host) {
     if (is_host) {
         array_push(s, autotest_step(20, function(st) {
             st.net_username = "HostAlpha";
+            st.net_test_no_resolve = true; // pretend the PC-name lookup failed: the IP must come from elsewhere
             autotest_check(network_start_hosting(st), "host opened TCP server");
         }));
-        array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_lobby_players) >= 2; }, 1800));
+        array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_lobby_players) >= 2; }, 4000));
+        array_push(s, autotest_step(60, function(st) {
+            autotest_log("host IPs: " + string(st.net_local_ips));
+            autotest_check(st.net_local_ip != "" && st.net_lobby_players[0].ip == st.net_local_ip, "host knows its own IP to show friends without the name lookup");
+            autotest_check(array_length(st.net_clients) == 1, "discovery probes hung up and left no ghost connections");
+        }));
         array_push(s, autotest_step(1, function(st) { autotest_check(array_length(st.net_lobby_players) == 2 && st.net_lobby_players[1].name == "ClientBeta", "client joined host lobby"); }));
         array_push(s, autotest_step(1, undefined, function(st) { return st.net_lobby_players[1].character_id == "scout"; }, 900));
         array_push(s, autotest_step(1, function(st) {
@@ -614,6 +636,7 @@ function autotest_scenario_net(is_host) {
         array_push(s, autotest_step(40, function(st) {
             st.net_username = "ClientBeta";
             st.net_test_drop_broadcast = true; // like eduroam: broadcast beacons never arrive
+            st.net_test_no_resolve = true;
             network_start_browsing(st);
         }));
         array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_discovered_rooms) > 0; }, 900));
@@ -631,6 +654,20 @@ function autotest_scenario_net(is_host) {
             autotest_check(string_pos("127.", st.net_discovered_rooms[0].ip) != 1, "the room is listed with its Wi-Fi address, not 127.0.0.1");
             autotest_log("room listed at " + st.net_discovered_rooms[0].ip);
             autotest_check(array_length(st.net_scan_queue) > 1 && st.net_scan_pos == array_length(st.net_scan_queue), "the whole neighbourhood was asked");
+            autotest_log("browser IPs: " + string(st.net_local_ips) + "  range " + network_scan_range(st));
+            autotest_check(st.net_local_ip != "", "own IP found from the broadcast echo without the name lookup");
+            // Now block UDP completely: the TCP probes must still find the room
+            st.net_test_tcp_only = true;
+            network_refresh_rooms(st);
+        }));
+        array_push(s, autotest_step(1, undefined, function(st) { return array_length(st.net_discovered_rooms) > 0; }, 1500));
+        array_push(s, autotest_step(1, function(st) {
+            autotest_check(array_length(st.net_discovered_rooms) > 0 && st.net_discovered_rooms[0].compatible, "room found over TCP with UDP blocked");
+        }));
+        array_push(s, autotest_step(420, function(st) {
+            autotest_check(array_length(st.net_discovered_rooms) == 1, "TCP-found room stays listed (kept alive by probes)");
+            autotest_log("tcp probes in flight " + string(array_length(st.net_probes)) + ", progress " + string(network_scan_progress(st)));
+            st.net_test_tcp_only = false;
             st.net_test_drop_broadcast = false;
         }));
         array_push(s, shot("browser", 5));
@@ -845,7 +882,7 @@ function autotest_scenario_logic() {
         autotest_check(st.storage.gold == 0 && st.storage.power_gem == 0 && st.storage.metal == 0, "reinforce costs exactly 25g, 2 gems, 8 metal");
         autotest_check(!game_do(st, "reinforce_tower", { tower: 1 }), "reinforce refused without materials");
     }));
-    // V2.2: upgrades, repair costs, Overcharge pick, Railgun cost, Burning spread, buffed supports
+    // V2.2+: upgrades, repair costs, Overcharge pick, Railgun cost, Burning spread, buffed supports
     array_push(s, autotest_step(5, function(st) {
         var pl = st.players[0];
         st.phase = "player_actions"; st.modal = undefined; st.active_zone = []; st.spawn_zone = []; st.weapons = [];
