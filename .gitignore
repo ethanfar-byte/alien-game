@@ -63,6 +63,8 @@ output/
 build_test.win
 build_standalone/
 Showcase/
+About_The_Game/
+PLAYTEST_REPORT.md
 .vs/
 *.yydebug
 
