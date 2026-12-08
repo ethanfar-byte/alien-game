@@ -215,7 +215,7 @@ function input_modal(state, mx, my, clicked) {
                         ui_transition_to(state, state.is_online ? "online_browser" : "title");
                         if (state.screen == "online_browser") network_start_browsing(state);
                         break;
-                    case "quit": game_end(); break;
+                    case "quit": network_shutdown(state); game_end(); break;
                 }
             }
             return;
@@ -282,7 +282,7 @@ function input_modal(state, mx, my, clicked) {
                 else { game_reset_match(state); state.modal = undefined; ui_transition_to(state, "local_setup"); }
                 return;
             }
-            if (state.victory_exit_hover) { game_end(); return; }
+            if (state.victory_exit_hover) { network_shutdown(state); game_end(); return; }
             return;
 
         case "game_over":
@@ -305,7 +305,7 @@ function input_modal(state, mx, my, clicked) {
                 ui_transition_to(state, "title");
                 return;
             }
-            if (state.gameover_quit_hover) { game_end(); return; }
+            if (state.gameover_quit_hover) { network_shutdown(state); game_end(); return; }
             return;
 
         default:
@@ -465,7 +465,7 @@ function input_title_activate(state, idx) {
         case 1: ui_transition_to(state, "online_username"); keyboard_string = state.net_username; break;
         case 2: state.modal = { type: "help" }; break;
         case 3: state.modal = { type: "settings" }; break;
-        case 4: game_end(); break;
+        case 4: network_shutdown(state); game_end(); break;
     }
 }
 

@@ -17,9 +17,9 @@
 #macro NET_PORT_TCP 6510
 #macro NET_PORT_UDP 6511
 #macro NET_PORT_QUERY 6512   // hosts answer direct room queries here
-#macro NET_SCAN_PER_STEP 128 // room queries sent per frame while scanning
-#macro NET_PROBE_MAX 64       // TCP room probes in flight at once
-#macro NET_PROBE_TIMEOUT 1500 // ms before an unanswered TCP probe is dropped
+#macro NET_SCAN_PER_STEP 16  // gentle UDP room query pace (~16 IPs/frame so Wi-Fi/routers never drop)
+#macro NET_PROBE_MAX 10      // max concurrent TCP room probes (avoids half-open SYN floods)
+#macro NET_PROBE_TIMEOUT 700 // ms before an unanswered TCP probe is closed
 #macro NET_PROTOCOL 8
 #macro NET_MAX_PLAYERS 4
 
@@ -79,6 +79,11 @@ function network_configure() {
 
 /// @desc Cleans up all networking sockets safely
 function network_cleanup_sockets(state) {
+    if (is_array(state[$ "net_clients"])) {
+        for (var i = array_length(state.net_clients) - 1; i >= 0; i--) {
+            if (state.net_clients[i].socket >= 0) network_destroy(state.net_clients[i].socket);
+        }
+    }
     if (state.net_server_socket >= 0) { network_destroy(state.net_server_socket); state.net_server_socket = -1; }
     if (state.net_client_socket >= 0) { network_destroy(state.net_client_socket); state.net_client_socket = -1; }
     if (state.net_udp_listener >= 0) { network_destroy(state.net_udp_listener); state.net_udp_listener = -1; }
@@ -87,6 +92,7 @@ function network_cleanup_sockets(state) {
     if (state.net_udp_scanner >= 0) { network_destroy(state.net_udp_scanner); state.net_udp_scanner = -1; }
     state.net_scan_queue = [];
     state.net_scan_pos = 0;
+    state.net_probe_pos = 0;
     network_probes_clear(state);
     state.net_clients = [];
     state.net_mode = "none";
@@ -94,6 +100,15 @@ function network_cleanup_sockets(state) {
     state.is_host = false;
     state.net_fx_queue = [];
     state.net_dirty = false;
+}
+
+/// @desc Graceful shutdown on game exit: notifies connected players and closes all sockets cleanly
+function network_shutdown(state) {
+    if (is_undefined(state) || !is_struct(state)) return;
+    if (state[$ "is_host"] ?? false) {
+        network_broadcast_to_all_clients(state, { type: "room_closed", reason: "The host closed the game." });
+    }
+    network_cleanup_sockets(state);
 }
 
 /// @desc Best-effort lookup of this machine's LAN IPv4 address (for the "join by IP" hint)
@@ -268,22 +283,17 @@ function network_probes_clear(state) {
     state.net_probes = [];
 }
 
-/// @desc Queues every address in the /22 around ip (this /24 first) for a room query
+/// @desc Queues every address on the local /24 subnet around ip for room discovery
 function network_scan_add_subnet(state, ip) {
     if (!is_string(ip) || string_count(".", ip) != 3) return;
     if (string_pos("127.", ip) == 1 || string_pos("169.254.", ip) == 1 || string_pos("0.", ip) == 1) return;
     var parts = string_split(ip, ".");
     if (array_length(parts) != 4) return;
     var a = real(parts[0]), b = real(parts[1]), c = real(parts[2]);
-    var c0 = c - (c mod 4);
-    var order = [c];
-    for (var k = c0; k < c0 + 4; k++) if (k != c) array_push(order, k);
-    for (var o = 0; o < array_length(order); o++) {
-        var key = string(a) + "." + string(b) + "." + string(order[o]);
-        if (variable_struct_exists(state.net_scan_blocks, key)) continue;
-        state.net_scan_blocks[$ key] = true;
-        for (var d = 1; d <= 254; d++) array_push(state.net_scan_queue, key + "." + string(d));
-    }
+    var key = string(a) + "." + string(b) + "." + string(c);
+    if (variable_struct_exists(state.net_scan_blocks, key)) return;
+    state.net_scan_blocks[$ key] = true;
+    for (var d = 1; d <= 254; d++) array_push(state.net_scan_queue, key + "." + string(d));
 }
 
 /// @desc The room details a host announces (broadcast beacon or direct answer)
